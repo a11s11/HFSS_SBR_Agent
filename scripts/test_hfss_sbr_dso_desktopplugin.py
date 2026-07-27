@@ -338,9 +338,12 @@ class DesktopPluginDsoTransactionTests(unittest.TestCase):
         self.assertTrue(rollback_snapshot.is_file())
         self.assertNotEqual(target_snapshot, self.target)
         self.assertNotEqual(rollback_snapshot, self.rollback)
-        self.assertEqual(
-            target_snapshot.parent,
-            self.receipt_dir / "dso_snapshots",
+        self.assertTrue(
+            os.path.samefile(
+                target_snapshot.parent,
+                self.receipt_dir / "dso_snapshots",
+            ),
+            "snapshot parent must identify the configured DSO snapshot root",
         )
         self.assertFalse(target_snapshot.stat().st_mode & stat.S_IWUSR)
         self.assertFalse(rollback_snapshot.stat().st_mode & stat.S_IWUSR)
@@ -411,10 +414,15 @@ class DesktopPluginDsoTransactionTests(unittest.TestCase):
             call for call in desktop.calls if call[0] == "SetRegistryFromFile"
         ]
         self.assertEqual(len(imports), 2)
-        self.assertTrue(all(
-            Path(call[1]).parent == self.receipt_dir / "dso_snapshots"
-            for call in imports
-        ))
+        self.assertTrue(
+            all(
+                os.path.samefile(
+                    Path(call[1]).parent,
+                    self.receipt_dir / "dso_snapshots",
+                )
+                for call in imports
+            )
+        )
         self.assertNotIn(self.target, [Path(call[1]) for call in imports])
         self.assertNotIn(self.rollback, [Path(call[1]) for call in imports])
         self.assertEqual(desktop.active_configuration, "PublicDefault")
