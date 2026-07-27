@@ -914,6 +914,15 @@ config
 | 72 | vendor 返回被当内容读回 | 将 `None`/`True` 升级为完整 ACF 已落地 | 返回、活动名和内容读回分列 | 两个 content-readback false 字段固定 |
 | 73 | 回滚失败仍写成功 | 回滚异常被原异常覆盖 | 独立记录 import/switch/readback 和错误 | `rollback_failed` 且 `verified=false` |
 | 74 | 只读 audit 意外写状态 | audit 与 mutation 分支未隔离 | audit 只允许活动配置名 Get | 无两个 Set 调用且只 Release 一次 |
+| 75 | parent 动作与 sweep 证据互换 | 只在 sweep 内核对 mode/method | 将 parent action、提交模式和有序点集共同绑定 | run/pilot/resume 合法与互换组合回归 |
+| 76 | 导出解标签与目标点脱钩 | 只核对 NFD 内容，不重验解快照 | 唯一映射 design key、available snapshot 与 intrinsic frequency | 错键、歧义键和错频率拒绝 |
+| 77 | Windows runner 把长路径与 8.3 短路径判成不同目录 | 对现有目录执行字面 `Path` 相等 | 保留失败路径并用 `os.path.samefile` 核对文件身份；不放宽受控根 | Windows/Ubuntu 双平台 CI |
+
+第 77 项是在首次公开推送时发现的发布期问题：本机和 Ubuntu 均通过，
+Windows runner 的临时目录同时出现 `runneradmin` 与 `RUNNER~1` 表示。
+快照内容、哈希和事务证据都正确，失败仅来自测试的字面路径比较。修复采用
+文件身份等价判断，而不是字符串替换或关闭越界门；详细过程见
+[故障模式与回归防护.md](故障模式与回归防护.md)。
 
 ## 11. 交付清单
 
