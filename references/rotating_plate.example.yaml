@@ -1,0 +1,122 @@
+# Public, synthetic schema example only.
+# Replace every geometry, field, sweep, and compute value for the actual study.
+# Copy scripts/example_source_adapter.py to the declared adapter path, review it,
+# then replace adapter/input hashes and both DSO ACF path+hash contracts before
+# preflight.  Target and rollback ACF paths and SHA-256 values must differ.
+# Schema parsing can pass; preflight/build/validate fail closed until replacement.
+
+schema_version: "hfss_sbr_agent/v1"
+workspace: "C:/hfss-sbr-workspace"
+run_root: "C:/hfss-sbr-workspace/runs/example-001"
+project_path: "C:/hfss-sbr-workspace/runs/example-001/PublicSbrExample.aedt"
+
+toolchain:
+  version: "2026.1"
+  host: "localhost"
+
+model:
+  project_name: "PublicSbrExample"
+  design_name: "RotatingFinitePlate"
+  units: "m"
+  plate:
+    width: 1.0
+    height: 0.5
+    thickness: 0.0
+    center: [0.0, 0.0, 1.0]
+    rotation_axis: "Z"
+  source_adapter:
+    adapter_path: "C:/hfss-sbr-workspace/adapters/example_source_adapter.py"
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+    module: "example_source_adapter"
+    function: "create_source"
+    parameters:
+      component_name: "PublicCustomArray"
+      design_frequency: "1GHz"
+      scattered_field_source_contract:
+        sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+        payload:
+          - ["FieldType:=", "ScatteredFields", "IncludePortPostProcessing:=", false, "SpecifySystemPower:=", false, "UsePerElementArrayPower:=", true]
+          - ["Name:=", "PublicCustomArray_1", "Magnitude:=", "1W", "Phase:=", "0deg"]
+      input_files:
+        sarr:
+          path: "C:/hfss-sbr-workspace/inputs/public_placeholder.sarr"
+          sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+        ffd:
+          path: "C:/hfss-sbr-workspace/inputs/public_placeholder.ffd"
+          sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+
+sbr:
+  solution_type: "SBR+"
+  setup_name: "SBRSetup"
+  frequency_hz: 1.0
+  ray_density_per_wavelength: 4.0
+  max_number_of_bounces: 2
+  ptd_simulation_settings: "PTD Correction"
+  ptd_edge_density: 4
+  include_sheet_edges: true
+  max_wedge_angle_deg: 135.0
+  source_filter_center: [0.0, 0.0, 0.0]
+  source_filter_radius: 2.0
+
+target:
+  angle_variable: "target_angle"
+  initial_angle_deg: 0.0
+
+ground:
+  enabled: true
+  infinite: false
+  width: 3.0
+  height: 3.0
+  center: [0.0, 0.0, 0.0]
+
+near_field:
+  name: "ReceiveLine"
+  line_start: [0.0, 0.0, 2.0]
+  line_stop: [2.0, 0.0, 2.0]
+  points: 3
+  expected_frequency_hz: 1.0
+  expected_columns: 16
+  coordinate_columns: [1, 2, 3]
+  component_columns:
+    Ex: [4, 5]
+    Ey: [6, 7]
+    Ez: [8, 9]
+  nonzero_components: ["Ez"]
+
+optimetrics:
+  setup_name: "AngleSweep"
+  variable: "target_angle"
+  start_deg: 0.0
+  stop_deg: 2.0
+  step_deg: 1.0
+  save_fields: true
+
+compute:
+  cores: 1
+  gpus: 0
+
+dso:
+  desired_active_configuration: "PublicParallel"
+  restore_active_configuration: "PublicDefault"
+  mutation_mode: "import_acf_then_switch_active"
+  target_acf:
+    path: "C:/hfss-sbr-workspace/inputs/dso-target.acf"
+    sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+  rollback_acf:
+    path: "C:/hfss-sbr-workspace/inputs/dso-rollback.acf"
+    sha256: "1111111111111111111111111111111111111111111111111111111111111111"
+
+exports:
+  nfd_dir: "C:/hfss-sbr-workspace/runs/example-001/nfd"
+  receipt_dir: "C:/hfss-sbr-workspace/runs/example-001/receipts"
+  payload_dir: "C:/hfss-sbr-workspace/runs/example-001/payloads"
+
+validation:
+  max_path_length: 220
+  receipt_max_age_seconds: 300
+  frequency_tolerance_hz: 0.01
+  coordinate_tolerance: 0.000000001
+
+safety:
+  allow_solve: false
+  allow_registry_mutation: false

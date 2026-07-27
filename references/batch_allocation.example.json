@@ -1,0 +1,43 @@
+{
+  "schema_version": "hfss_sbr_agent/batch_allocation_evidence/v1",
+  "created_utc": "2099-01-01T00:01:00Z",
+  "binding": {
+    "run_id": "public-example-001",
+    "project_name": "PublicSbrExample",
+    "project_path_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "config_semantic_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "optimetrics_setup": "AngleSweep",
+  "compute_budget_cores": 8,
+  "allocations": [
+    {
+      "variation": "target_angle=0deg",
+      "start_utc": "2099-01-01T00:00:10Z",
+      "end_utc": "2099-01-01T00:00:50Z",
+      "allocated_cores": 2,
+      "mpi_ranks": 2
+    },
+    {
+      "variation": "target_angle=2deg",
+      "start_utc": "2099-01-01T00:00:10Z",
+      "end_utc": "2099-01-01T00:00:50Z",
+      "allocated_cores": 2,
+      "mpi_ranks": 2
+    },
+    {
+      "variation": "target_angle=4deg",
+      "start_utc": "2099-01-01T00:00:10Z",
+      "end_utc": "2099-01-01T00:00:50Z",
+      "allocated_cores": 2,
+      "mpi_ranks": 2
+    },
+    {
+      "variation": "target_angle=6deg",
+      "start_utc": "2099-01-01T00:00:10Z",
+      "end_utc": "2099-01-01T00:00:50Z",
+      "allocated_cores": 2,
+      "mpi_ranks": 2
+    }
+  ],
+  "concurrent_overlap_peak_cores": 8
+}

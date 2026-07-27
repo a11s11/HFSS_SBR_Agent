@@ -1,0 +1,230 @@
+{
+  "schema_version": "hfss_sbr_agent/hfss2026_1_sbr_contract/v1",
+  "provenance": "sanitized from locally validated HFSS 2026.1 builder",
+  "toolchain": "HFSS 2026.1",
+  "contracts": {
+    "near_field_line": {
+      "method": "RadField.InsertNearFieldLineSetup",
+      "positional_args": [
+        [
+          {
+            "$placeholder": "near_field.name",
+            "value_type": "name_string"
+          },
+          "UseCustomRadiationSurface:=",
+          false,
+          "Line:=",
+          {
+            "$placeholder": "near_field.line_object",
+            "value_type": "string"
+          },
+          "NumPts:=",
+          {
+            "$placeholder": "near_field.points",
+            "value_type": "decimal_string"
+          }
+        ]
+      ]
+    },
+    "sbr_setup": {
+      "method": "AnalysisSetup.InsertSetup",
+      "positional_args": [
+        "HfssDriven",
+        [
+          {
+            "$placeholder": "sbr.setup_name",
+            "value_type": "name_string"
+          },
+          "IsEnabled:=",
+          true,
+          [
+            "NAME:MeshLink",
+            "ImportMesh:=",
+            false
+          ],
+          "IsSbrRangeDoppler:=",
+          false,
+          "RayDensityPerWavelength:=",
+          {
+            "$placeholder": "sbr.ray_density_per_wavelength",
+            "value_type": "float"
+          },
+          "MaxNumberOfBounces:=",
+          {
+            "$placeholder": "sbr.max_number_of_bounces",
+            "value_type": "int"
+          },
+          "IsMonostaticRCS:=",
+          false,
+          "EnableCWRays:=",
+          false,
+          "RadiationSetup:=",
+          {
+            "$placeholder": "near_field.name_plain",
+            "value_type": "string"
+          },
+          "PTDUTDSimulationSettings:=",
+          {
+            "$placeholder": "sbr.ptd_simulation_settings",
+            "value_type": "string"
+          },
+          "PTDEdgeDensity:=",
+          {
+            "$placeholder": "sbr.ptd_edge_density",
+            "value_type": "int"
+          },
+          "FastFrequencyLooping:=",
+          false,
+          "UseSBRAdvOptionsGOBlockage:=",
+          false,
+          "UseSBRAdvOptionsWedges:=",
+          true,
+          [
+            "NAME:Sweeps",
+            [
+              "NAME:Sweep",
+              "RangeType:=",
+              "LinearStep",
+              "RangeStart:=",
+              {
+                "$placeholder": "sbr.frequency",
+                "value_type": "unit_string"
+              },
+              "RangeEnd:=",
+              {
+                "$placeholder": "sbr.frequency",
+                "value_type": "unit_string"
+              },
+              "RangeStep:=",
+              {
+                "$placeholder": "sbr.frequency_step",
+                "value_type": "unit_string"
+              }
+            ]
+          ],
+          "ComputeFarFields:=",
+          true,
+          "UseSBREnhancedRadiatedPowerCalculation:=",
+          true,
+          "IsGOBlockageEnabled:=",
+          false,
+          "GOBlockageSurfaceSelfBlock:=",
+          false
+        ]
+      ]
+    },
+    "sbr_wedge_settings": {
+      "method": "BoundarySetup.SetSBRWedgeSettings",
+      "positional_args": [
+        [
+          "NAME:SBRWedgeSettings",
+          "MaxWedgeAngle:=",
+          {
+            "$placeholder": "sbr.max_wedge_angle",
+            "value_type": "unit_string"
+          },
+          "IncludeSheetEdges:=",
+          {
+            "$placeholder": "sbr.include_sheet_edges",
+            "value_type": "bool"
+          },
+          "ApplySourceDistFilter:=",
+          true,
+          "SourceX:=",
+          {
+            "$placeholder": "sbr.source_x",
+            "value_type": "float"
+          },
+          "SourceY:=",
+          {
+            "$placeholder": "sbr.source_y",
+            "value_type": "float"
+          },
+          "SourceZ:=",
+          {
+            "$placeholder": "sbr.source_z",
+            "value_type": "float"
+          },
+          "CS:=",
+          "Global",
+          "DistFromSource:=",
+          {
+            "$placeholder": "sbr.source_distance",
+            "value_type": "unit_string"
+          },
+          "ApplyBoxFilter:=",
+          false
+        ]
+      ]
+    },
+    "optimetrics": {
+      "method": "Optimetrics.InsertSetup",
+      "positional_args": [
+        "OptiParametric",
+        [
+          {
+            "$placeholder": "optimetrics.setup_name",
+            "value_type": "name_string"
+          },
+          "IsEnabled:=",
+          true,
+          "SaveFields:=",
+          true,
+          "CopyMesh:=",
+          false,
+          [
+            "NAME:ProdOptiSetupDataV2",
+            "SaveFields:=",
+            true,
+            "CopyMesh:=",
+            false,
+            "SolveWithCopiedMeshOnly:=",
+            false
+          ],
+          [
+            "NAME:StartingPoint",
+            {
+              "$placeholder": "optimetrics.variable_assignment",
+              "value_type": "string"
+            },
+            {
+              "$placeholder": "optimetrics.initial_value",
+              "value_type": "unit_string"
+            }
+          ],
+          "Sim. Setups:=",
+          {
+            "$placeholder": "optimetrics.sim_setups",
+            "value_type": "string_list"
+          },
+          [
+            "NAME:Sweeps",
+            [
+              "NAME:SweepDefinition",
+              "Variable:=",
+              {
+                "$placeholder": "optimetrics.variable",
+                "value_type": "string"
+              },
+              "Data:=",
+              {
+                "$placeholder": "optimetrics.data",
+                "value_type": "string"
+              },
+              "OffsetF1:=",
+              false,
+              "Synchronize:=",
+              0
+            ]
+          ],
+          [
+            "NAME:Sweep Operations"
+          ],
+          [
+            "NAME:Goals"
+          ]
+        ]
+      ]
+    }
+  }
+}

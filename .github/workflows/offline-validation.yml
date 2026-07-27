@@ -1,0 +1,271 @@
+name: "Offline validation"
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: "read"
+
+jobs:
+  offline:
+    name: "Offline checks (${{ matrix.os }})"
+    runs-on: "${{ matrix.os }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - "windows-latest"
+          - "ubuntu-latest"
+
+    steps:
+      - name: "Check out source"
+        uses: "actions/checkout@11d5960a326750d5838078e36cf38b85af677262" # v4
+
+      - name: "Set up Python"
+        uses: "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065" # v5
+        with:
+          python-version: "3.11"
+
+      - name: "Install offline validation dependencies"
+        run: "python -m pip install --disable-pip-version-check -r requirements.txt"
+
+      - name: "Compile Python"
+        run: "python -B -m compileall -q scripts"
+
+      - name: "Quick validate skill metadata"
+        shell: "bash"
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+
+          root = Path(".")
+          text = (root / "SKILL.md").read_text(encoding="utf-8")
+          if not text.startswith("---\n"):
+              raise SystemExit("SKILL.md must start with YAML frontmatter")
+          _, frontmatter, body = text.split("---", 2)
+          metadata = yaml.safe_load(frontmatter)
+          if set(metadata) != {"name", "description"}:
+              raise SystemExit("SKILL.md frontmatter must contain only name and description")
+          if metadata["name"] != "hfss-sbr-agent":
+              raise SystemExit("unexpected skill name")
+          if not isinstance(metadata["description"], str) or not metadata["description"].strip():
+              raise SystemExit("description must be a nonempty string")
+          if len(body.splitlines()) >= 500:
+              raise SystemExit("SKILL.md body must be under 500 lines")
+
+          agent = yaml.safe_load((root / "agents" / "openai.yaml").read_text(encoding="utf-8"))
+          expected_interface = {
+              "display_name": "HFSS SBR+ 自动化",
+              "short_description": "HFSS 2026.1 SBR+ 的安全建模、扫参、验证与调试",
+              "default_prompt": (
+                  "Use $hfss-sbr-agent to audit or prepare an HFSS 2026.1 SBR+ "
+                  "workflow without solving until I explicitly authorize it."
+              ),
+          }
+          if agent.get("interface") != expected_interface:
+              raise SystemExit("agents/openai.yaml interface drift")
+          if agent.get("policy") != {"allow_implicit_invocation": False}:
+              raise SystemExit("implicit invocation must be disabled")
+          print("quick_validate PASS")
+          PY
+
+      - name: "Run selfcheck"
+        run: "python -B scripts/hfss_sbr.py selfcheck"
+
+      - name: "Run unit tests"
+        run: "python -B -m unittest discover -s scripts -p \"test_hfss_sbr*.py\" -v"
+
+      - name: "Parse example YAML and scan public files"
+        shell: "bash"
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          import subprocess
+          import yaml
+
+          root = Path(".")
+          required_public_files = {
+              "README.md",
+              "SKILL.md",
+              "LICENSE",
+              "requirements.txt",
+              "agents/openai.yaml",
+          }
+          example = root / "references" / "rotating_plate.example.yaml"
+          parsed = yaml.safe_load(example.read_text(encoding="utf-8"))
+          if parsed.get("schema_version") != "hfss_sbr_agent/v1":
+              raise SystemExit("example schema mismatch")
+
+          tracked = subprocess.check_output(
+              ["git", "ls-files", "-z"]
+          ).decode("utf-8").split("\0")
+          tracked_names = {name for name in tracked if name}
+          missing_public = sorted(required_public_files - tracked_names)
+          if missing_public:
+              raise SystemExit(
+                  f"required public files are not tracked: {missing_public}"
+              )
+          index_rows = subprocess.check_output(
+              ["git", "ls-files", "-s", "-z"]
+          ).decode("utf-8").split("\0")
+          for row in (item for item in index_rows if item):
+              mode = row.split(" ", 1)[0]
+              if mode in {"120000", "160000"}:
+                  raise SystemExit(
+                      f"symlink or submodule is forbidden: {row}"
+                  )
+          public_files = sorted(
+              root / name for name in tracked_names
+          )
+          forbidden_suffixes = {
+              ".aedt", ".asol", ".nfd", ".ffd", ".sarr", ".mat", ".csv",
+              ".tsv", ".xls", ".xlsx", ".xlsm", ".xlsb", ".acf", ".log",
+              ".npy", ".npz", ".h5", ".hdf5", ".out", ".efe", ".prof",
+              ".profile", ".msh", ".mesh", ".batch", ".rdat", ".snp",
+              ".fld", ".aedtz", ".aedbcomp", ".lic", ".license", ".token",
+              ".pem", ".key", ".pfx", ".p12", ".crt", ".cer",
+          }
+          forbidden_parts = {
+              "runs", "results", "outputs", "logs", "receipts",
+              "payloads", "checkpoints", ".aedtresults", ".aedb",
+              "secrets", "credentials",
+          }
+          for name in tracked_names:
+              candidate = Path(name)
+              if (
+                  candidate.suffix.lower() in forbidden_suffixes
+                  or any(part.lower() in forbidden_parts for part in candidate.parts)
+              ):
+                  raise SystemExit(f"forbidden research artifact tracked: {name}")
+          windows_absolute = re.compile(
+              r"(?i)(?<![A-Za-z0-9_])[A-Z]:[\\/](?![\\/])"
+              r"[^\s\"'<>|`]*"
+          )
+          unc_absolute = re.compile(
+              r"(?<![\\/])\\\\([^\\/\s\"'<>|]+)"
+              r"[\\/]([^\\/\s\"'<>|]+)[\\/]"
+          )
+          wsl_absolute = re.compile(
+              r"(?<![A-Za-z0-9_])/mnt/[A-Za-z]/[^\s\"'<>|`]+"
+          )
+          mac_absolute = re.compile(
+              r"(?<![A-Za-z0-9_])/Users/[A-Za-z0-9._-]+/"
+          )
+          allowed_public_roots = ("C:/hfss-sbr-workspace",)
+
+          def contains_private_windows_path(text):
+              for match in windows_absolute.finditer(text):
+                  normalized = match.group(0).replace(chr(92), "/")
+                  if normalized == allowed_public_roots[0]:
+                      continue
+                  if normalized.startswith(allowed_public_roots[0] + "/"):
+                      continue
+                  return True
+              return False
+
+          def contains_private_absolute_path(text):
+              if contains_private_windows_path(text):
+                  return True
+              for match in unc_absolute.finditer(text):
+                  if match.group(1) == "Processor(_Total)":
+                      continue
+                  return True
+              for match in wsl_absolute.finditer(text):
+                  normalized = match.group(0).replace(chr(92), "/").lower()
+                  if normalized.startswith("/mnt/c/hfss-sbr-workspace/"):
+                      continue
+                  return True
+              return bool(mac_absolute.search(text))
+
+          private_path_probes = (
+              "F:" + "/private-study/input.aedt",
+              "F:" + chr(92) + "private-study" + chr(92) + "input.aedt",
+          )
+          if not all(
+              contains_private_absolute_path(probe)
+              for probe in private_path_probes
+          ):
+              raise SystemExit("Windows absolute-path privacy regression")
+          additional_private_probes = (
+              (
+                  chr(92) * 2 + "private-host" + chr(92)
+                  + "private-share" + chr(92) + "input.aedt"
+              ),
+              "/mnt/" + "f/private-study/input.aedt",
+              "/Users/" + "private-user/input.aedt",
+          )
+          if not all(
+              contains_private_absolute_path(probe)
+              for probe in additional_private_probes
+          ):
+              raise SystemExit("UNC/WSL/macOS absolute-path privacy regression")
+          if contains_private_absolute_path(
+              "C:" + "/hfss-sbr-workspace/public-example.aedt"
+          ):
+              raise SystemExit("public placeholder path must remain allowed")
+          if contains_private_absolute_path(
+              "/mnt/c/hfss-sbr-workspace/public-example.aedt"
+          ):
+              raise SystemExit("public WSL placeholder path must remain allowed")
+          if contains_private_absolute_path(
+              "https://ansyshelp.ansys.com/public/Views/"
+          ):
+              raise SystemExit("official URL must not be treated as a local path")
+
+          forbidden = re.compile(
+              r"(?i)(?:" + r"/ho" + r"me/[^/<\s]+|" + r"One" + r"Drive|"
+              r"BEGIN [A-Z ]*PRIVATE KEY|"
+              r"password\s*[:=]|api[_-]?key\s*[:=])"
+          )
+          real_digest = re.compile(
+              r"(?i)\b(?!0{64}\b)(?!1{64}\b)[0-9a-f]{64}\b"
+          )
+          for path in public_files:
+              raw = path.read_bytes()
+              if b"\x00" in raw:
+                  raise SystemExit(f"binary or NUL-containing file tracked: {path}")
+              try:
+                  text = raw.decode("utf-8-sig")
+              except UnicodeDecodeError as exc:
+                  raise SystemExit(
+                      f"tracked public text is not UTF-8: {path}: {exc}"
+                  )
+              if contains_private_absolute_path(text) or forbidden.search(text):
+                  raise SystemExit(f"private path or secret-like content in {path}")
+              mojibake_markers = (
+                  "\u00ef\u00bf\u00bd",
+                  "\ufffd",
+                  "\u951f\u65a4\u62f7",
+                  "\u00e6\u00a0\u00b8\u00e5\u00bf\u0083",
+              )
+              if any(token in text for token in mojibake_markers):
+                  raise SystemExit(f"mojibake marker in public text: {path}")
+              if path.suffix.lower() in {".md", ".yaml", ".yml"} and real_digest.search(text):
+                  raise SystemExit(f"non-placeholder digest in public documentation: {path}")
+          print("yaml/privacy scan PASS")
+          PY
+
+      - name: "Parse PowerShell AST"
+        if: "runner.os == 'Windows'"
+        shell: "pwsh"
+        run: |
+          $allErrors = [System.Collections.Generic.List[string]]::new()
+          Get-ChildItem -LiteralPath "scripts" -Filter "*.ps1" -File | ForEach-Object {
+              $tokens = $null
+              $parseErrors = $null
+              [void][System.Management.Automation.Language.Parser]::ParseFile(
+                  $_.FullName,
+                  [ref]$tokens,
+                  [ref]$parseErrors
+              )
+              foreach ($parseError in $parseErrors) {
+                  $allErrors.Add("$($_.Name): $($parseError.Message)")
+              }
+          }
+          if ($allErrors.Count -gt 0) {
+              throw ($allErrors -join [Environment]::NewLine)
+          }
+          "PowerShell AST PASS"
