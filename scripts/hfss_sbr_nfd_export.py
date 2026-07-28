@@ -390,7 +390,7 @@ def _validate_identity_binding(
         value["schema_version"] != LIVE_IDENTITY_SCHEMA
         or value["host"] != "localhost"
         or value["transport"] != "DesktopPlugin"
-        or value["version"] != config["toolchain"]["version"]
+        or value["version"] != config["toolchain"]["product_version"]
     ):
         raise ContractError("identity_binding 宿主、传输或版本不匹配")
     if type(value["pid"]) is not int or value["pid"] <= 0:

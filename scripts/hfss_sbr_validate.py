@@ -692,7 +692,7 @@ def validate(
 ) -> dict[str, Any]:
     config = read_config(config_path)
     result: dict[str, Any] = {
-        "config_schema": config["schema_version"],
+        "config_schema": config["schema"],
         "config_pass": True,
     }
     result["source_adapter"] = validate_source_adapter(config)

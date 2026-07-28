@@ -66,11 +66,15 @@ def sample_config(root: Path) -> dict:
         ],
     ]
     return {
-        "schema_version": "hfss_sbr_agent/v1",
+        "schema": "hfss_sbr_agent/v2",
         "workspace": str(root),
         "run_root": str(run),
         "project_path": str(run / "PublicSbrExample.aedt"),
-        "toolchain": {"version": "2026.1", "host": "localhost"},
+        "toolchain": {
+            "profile_id": "hfss-2026.1-live",
+            "product_version": "2026.1",
+            "host": "localhost",
+        },
         "model": {
             "project_name": "PublicSbrExample",
             "design_name": "RotatingFinitePlate",

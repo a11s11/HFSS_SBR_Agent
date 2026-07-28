@@ -19,6 +19,7 @@ from _common import (
     gate_solve,
     make_receipt,
     read_config,
+    read_v1_config_for_migration,
     resolve_output,
     sha256_file,
     utc_now,
@@ -41,6 +42,11 @@ from hfss_sbr_postprocess import (
     process_nfd_pair,
     subtract_background,
     synthesize,
+)
+from hfss_sbr_profiles import (
+    compatibility_matrix,
+    load_profile_descriptor,
+    load_profile_sbr_contract,
 )
 from hfss_sbr_receipts import make_shareable_artifact, read_json_object
 from hfss_sbr_validate import validate
@@ -281,7 +287,7 @@ def _status(config_path: str, checkpoint: str | None) -> dict[str, Any]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hfss_sbr.py",
-        description="HFSS 2026.1 SBR+ offline-safe workflow",
+        description="Version-profiled HFSS SBR+ offline-safe workflow",
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -364,6 +370,11 @@ def build_parser() -> argparse.ArgumentParser:
     redactor.add_argument("--input", required=True)
     redactor.add_argument("--output", required=True)
 
+    commands.add_parser("compatibility")
+    migration = commands.add_parser("migrate-config")
+    migration.add_argument("--config", required=True)
+    migration.add_argument("--output", required=True)
+
     commands.add_parser("selfcheck")
     return parser
 
@@ -390,6 +401,29 @@ def main(
         )
 
     try:
+        if args.command == "compatibility":
+            print(
+                json.dumps(
+                    compatibility_matrix(),
+                    ensure_ascii=False,
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+            return 0
+        if args.command == "migrate-config":
+            migrated = read_v1_config_for_migration(args.config)
+            output = resolve_output(args.output)
+            atomic_json(output, migrated)
+            print(
+                json.dumps(
+                    migrated,
+                    ensure_ascii=False,
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+            return 0
         if getattr(args, "execute", False):
             if not getattr(args, "receipt", None):
                 raise ContractError(

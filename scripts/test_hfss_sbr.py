@@ -80,7 +80,7 @@ class SbrContractTests(unittest.TestCase):
         with self.assertRaises(ContractError):
             validate_config(bad)
         bad = json.loads(json.dumps(self.config))
-        bad["toolchain"]["version"] = "2026.2"
+        bad["toolchain"]["product_version"] = "2026.2"
         with self.assertRaises(ContractError):
             validate_config(bad)
         bad = json.loads(json.dumps(self.config))
