@@ -1,0 +1,38 @@
+{
+  "schema": "hfss_sbr_agent/profile_descriptor/v2",
+  "profile_id": "hfss-2023.1-legacy",
+  "product_version": "2023.1",
+  "host": "localhost",
+  "host_adapter_id": "hfss-2023.1-com-ironpython-historical",
+  "supported_commands": [
+    "audit",
+    "preflight",
+    "build",
+    "dso-audit",
+    "validate",
+    "postprocess"
+  ],
+  "sbr_contract_sha256": "3ECD347B410B5BF5C57020BC20EA360BDDFB8C44B37396FD8FA312E52E2FCB08",
+  "source_adapter_capabilities": {
+    "offline_validation": true,
+    "offline_payload_embedding": true,
+    "live_execution": false
+  },
+  "nfd_contract": {
+    "solution_name_template": "{setup_name} : Sweep",
+    "field_type": "ScatteredFields",
+    "coordinate_columns_source": "near_field.coordinate_columns",
+    "component_columns_source": "near_field.component_columns",
+    "complex_pair_order": [
+      "real",
+      "imag"
+    ]
+  },
+  "dso_capabilities": {
+    "file_audit": true,
+    "live_audit": false,
+    "configure": false,
+    "restore": false
+  },
+  "evidence_level": "historical_offline_contract"
+}

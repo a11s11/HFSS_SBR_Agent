@@ -1,0 +1,87 @@
+{
+  "profiles": {
+    "hfss-2023.1-legacy": {
+      "dso_capabilities": {
+        "configure": false,
+        "file_audit": true,
+        "live_audit": false,
+        "restore": false
+      },
+      "evidence_level": "historical_offline_contract",
+      "host": "localhost",
+      "host_adapter_id": "hfss-2023.1-com-ironpython-historical",
+      "nfd_contract": {
+        "complex_pair_order": [
+          "real",
+          "imag"
+        ],
+        "component_columns_source": "near_field.component_columns",
+        "coordinate_columns_source": "near_field.coordinate_columns",
+        "field_type": "ScatteredFields",
+        "solution_name_template": "{setup_name} : Sweep"
+      },
+      "product_version": "2023.1",
+      "profile_descriptor_sha256": "52F8DFDF79477D820BB5AFC054DD78287432FAA41F3CD2D0994D1B29408840BC",
+      "profile_id": "hfss-2023.1-legacy",
+      "sbr_contract_sha256": "3ECD347B410B5BF5C57020BC20EA360BDDFB8C44B37396FD8FA312E52E2FCB08",
+      "source_adapter_capabilities": {
+        "live_execution": false,
+        "offline_payload_embedding": true,
+        "offline_validation": true
+      },
+      "supported_commands": [
+        "audit",
+        "preflight",
+        "build",
+        "dso-audit",
+        "validate",
+        "postprocess"
+      ]
+    },
+    "hfss-2026.1-live": {
+      "dso_capabilities": {
+        "configure": true,
+        "file_audit": true,
+        "live_audit": true,
+        "restore": true
+      },
+      "evidence_level": "current_live_contract",
+      "host": "localhost",
+      "host_adapter_id": "hfss-2026.1-bundled-cpython-desktopplugin",
+      "nfd_contract": {
+        "complex_pair_order": [
+          "real",
+          "imag"
+        ],
+        "component_columns_source": "near_field.component_columns",
+        "coordinate_columns_source": "near_field.coordinate_columns",
+        "field_type": "ScatteredFields",
+        "solution_name_template": "{setup_name} : Sweep"
+      },
+      "product_version": "2026.1",
+      "profile_descriptor_sha256": "30122D5CA9B8B3073355BEE41C1B307A4D5137BEE2816D315433211CB674CC59",
+      "profile_id": "hfss-2026.1-live",
+      "sbr_contract_sha256": "34A78FBBB3CFE97BD8C4E1D372C5872BD36EC1146C464A7185F81B0870726661",
+      "source_adapter_capabilities": {
+        "live_execution": true,
+        "offline_payload_embedding": true,
+        "offline_validation": true
+      },
+      "supported_commands": [
+        "audit",
+        "preflight",
+        "status",
+        "build",
+        "dso-audit",
+        "dso-configure",
+        "dso-restore",
+        "pilot",
+        "run",
+        "resume",
+        "postprocess",
+        "validate"
+      ]
+    }
+  },
+  "schema": "hfss_sbr_agent/compatibility/v2"
+}

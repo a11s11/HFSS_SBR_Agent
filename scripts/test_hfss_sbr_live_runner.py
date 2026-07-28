@@ -26,6 +26,7 @@ from hfss_sbr_live_runner import (
     validate_live_request,
 )
 from hfss_sbr_selfcheck import sample_config
+from hfss_sbr_profiles import profile_binding
 
 
 class FakeOptimetrics:
@@ -177,6 +178,10 @@ class LiveRunnerTests(unittest.TestCase):
                 "creation_time": "2026-01-01T00:00:00Z",
                 "desktop_configuration": "All",
                 "source_wrapper": "invoke_attached_aedt.ps1",
+                "profile": profile_binding(
+                    self.config,
+                    actual_product_version="2026.1",
+                ),
             },
         )
         self.checkpoint = receipt_dir / "checkpoint.json"
@@ -218,6 +223,12 @@ class LiveRunnerTests(unittest.TestCase):
             "error": "",
         }
 
+    def test_live_request_authorization_remains_freshness_bound(self):
+        request = self.request("build")
+        request["created_utc"] = "2000-01-01T00:00:00Z"
+        with self.assertRaises(ContractError):
+            validate_live_request(request)
+
     def test_build_exact_sequence_and_release(self):
         calls = []
         receipt = execute_live_request(
@@ -234,6 +245,10 @@ class LiveRunnerTests(unittest.TestCase):
         self.assertEqual(receipt["status"], "model_built_and_read_back")
         self.assertFalse(receipt["completion_claimed"])
         self.assertFalse(receipt["formal_completion_created"])
+        self.assertEqual(
+            receipt["compile_probe"]["profile"],
+            receipt["identity_readback"]["profile"],
+        )
 
     def test_run_calls_solve_setup_exactly_once(self):
         calls = []

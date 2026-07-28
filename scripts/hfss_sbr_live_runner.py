@@ -29,6 +29,11 @@ from hfss_sbr_build_ironpython import (
     model_contract_fingerprint,
     render_payload,
 )
+from hfss_sbr_profiles import (
+    assert_profile_command,
+    profile_binding,
+    validate_profile_binding,
+)
 from hfss_sbr_validate import validate_script_static
 
 
@@ -233,6 +238,7 @@ def _validate_compile_probe_result(
         "fixed_desktopplugin_bundled_ironpython_runner"
     )
     normalized["identity_bound_after_live_readback"] = True
+    normalized["profile"] = dict(identity["profile"])
     return normalized
 
 
@@ -250,11 +256,12 @@ def create_live_request(
     if action not in _ACTIONS:
         raise ContractError("live action 无效")
     config_file = _absolute_file(str(Path(config_path).resolve()), "config_path")
+    config = read_config(config_file)
+    assert_profile_command(config, action, execute=True)
     payload_file = _absolute_file(str(Path(payload_path).resolve()), "payload_path")
     identity_file = _absolute_file(
         str(Path(identity_evidence_path).resolve()), "identity_evidence_path"
     )
-    config = read_config(config_file)
     _require_under(
         payload_file,
         config["exports"]["payload_dir"],
@@ -315,6 +322,7 @@ def create_live_request(
             "pid": identity["pid"],
             "port": identity["port"],
             "desktop_configuration": identity["desktop_configuration"],
+            "profile": identity["profile"],
         },
         "artifacts": {
             "config_path": str(config_file),
@@ -337,6 +345,7 @@ def create_live_request(
             "expected_variations": configured,
             "model_fingerprint_variable": MODEL_FINGERPRINT_VARIABLE,
             "model_contract_fingerprint": model_contract_fingerprint(config),
+            "profile": profile_binding(config),
         },
         "resume": {
             "missing_variations": missing,
@@ -385,6 +394,7 @@ def validate_live_request(request: Mapping[str, Any]) -> dict[str, Any]:
             "pid",
             "port",
             "desktop_configuration",
+            "profile",
         },
         "live request identity",
     )
@@ -413,6 +423,12 @@ def validate_live_request(request: Mapping[str, Any]) -> dict[str, Any]:
     if sha256_file(payload_path) != artifacts["payload_sha256"]:
         raise ContractError("payload SHA256 漂移")
     config = read_config(config_path)
+    assert_profile_command(config, request["action"], execute=True)
+    validate_profile_binding(
+        identity["profile"],
+        config,
+        require_actual=True,
+    )
     _require_under(
         payload_path,
         config["exports"]["payload_dir"],
@@ -443,6 +459,7 @@ def validate_live_request(request: Mapping[str, Any]) -> dict[str, Any]:
             "expected_variations",
             "model_fingerprint_variable",
             "model_contract_fingerprint",
+            "profile",
         },
         "live request binding",
     )
@@ -461,6 +478,7 @@ def validate_live_request(request: Mapping[str, Any]) -> dict[str, Any]:
         "expected_variations": expected_variations(config),
         "model_fingerprint_variable": MODEL_FINGERPRINT_VARIABLE,
         "model_contract_fingerprint": model_contract_fingerprint(config),
+        "profile": profile_binding(config),
     }
     if dict(binding) != expected:
         raise ContractError("project/design/setup/variation 绑定漂移")
@@ -532,19 +550,35 @@ def validate_live_request(request: Mapping[str, Any]) -> dict[str, Any]:
 def _desktop_identity(
     desktop: Any,
     endpoint_port: int,
+    config: Mapping[str, Any],
 ) -> dict[str, Any]:
+    actual_product_version = str(desktop.GetVersion())
     return {
         "host": "localhost",
         "transport": "DesktopPlugin",
-        "version": str(desktop.GetVersion()),
+        "version": actual_product_version,
         "pid": int(desktop.GetProcessID()),
         "endpoint_port": int(endpoint_port),
         "endpoint_verified_by_connect": True,
         "desktop_configuration": str(desktop.GetDesktopConfiguration()),
+        "profile": profile_binding(
+            config,
+            actual_product_version=actual_product_version,
+        ),
     }
 
 
-def _assert_identity(actual: Mapping[str, Any], expected: Mapping[str, Any]) -> None:
+def _assert_identity(
+    actual: Mapping[str, Any],
+    expected: Mapping[str, Any],
+    config: Mapping[str, Any],
+) -> None:
+    validate_profile_binding(actual.get("profile"), config, require_actual=True)
+    validate_profile_binding(
+        expected.get("profile"),
+        config,
+        require_actual=True,
+    )
     if (
         actual["host"] != expected["host"]
         or actual["transport"] != expected["transport"]
@@ -693,9 +727,10 @@ def execute_live_request(
         identity = _desktop_identity(
             desktop,
             request["identity"]["port"],
+            config,
         )
         receipt["identity_readback"] = identity
-        _assert_identity(identity, request["identity"])
+        _assert_identity(identity, request["identity"], config)
         if action == "build":
             raw_probe = compile_probe_runner(
                 payload_path=validated["payload_path"],

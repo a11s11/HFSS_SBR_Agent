@@ -19,6 +19,8 @@ from _common import (
 from hfss_sbr import main as cli_main
 from hfss_sbr_attach import attachment_contract
 from hfss_sbr_nfd import parse_nfd_from_config
+from hfss_sbr_profiles import profile_binding
+from hfss_sbr_selfcheck import nfd_provenance
 from hfss_sbr_receipts import (
     SHAREABLE_RECEIPT_SCHEMA,
     make_shareable_artifact,
@@ -57,6 +59,10 @@ class ShareableReceiptTests(unittest.TestCase):
                 "creation_time": utc_now(),
                 "desktop_configuration": "SyntheticDesktopConfiguration",
                 "source_wrapper": "invoke_attached_aedt.ps1",
+                "profile": profile_binding(
+                    self.config,
+                    actual_product_version="2026.1",
+                ),
             },
         )
         return path
@@ -88,7 +94,11 @@ class ShareableReceiptTests(unittest.TestCase):
         nfd = self.root / "receiver_field.nfd"
         nfd.write_text(nfd_text(), encoding="utf-8")
         adapter = validate_source_adapter(self.config)
-        nfd_audit = parse_nfd_from_config(nfd, self.config)
+        nfd_audit = parse_nfd_from_config(
+            nfd,
+            self.config,
+            nfd_provenance(self.config, nfd),
+        )
         input_receipt = self.root / "input_receipt.json"
         atomic_json(input_receipt, make_receipt("input", self.config))
 

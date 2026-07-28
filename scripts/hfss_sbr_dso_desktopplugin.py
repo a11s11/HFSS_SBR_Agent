@@ -35,6 +35,11 @@ from hfss_sbr_attach import attachment_contract
 from hfss_sbr_dso import approved_acf_input
 from hfss_sbr_live_runner import LiveExecutionError
 from hfss_sbr_receipts import make_shareable_artifact
+from hfss_sbr_profiles import (
+    assert_profile_command,
+    profile_binding,
+    validate_profile_binding,
+)
 
 
 ACTIVE_DSO_CONFIGURATION_KEY = "Desktop/ActiveDSOConfigurations/HFSS"
@@ -328,22 +333,35 @@ def build_production_adapter(
 def _desktop_identity(
     desktop: Any,
     endpoint_port: int,
+    config: dict[str, Any],
 ) -> dict[str, Any]:
+    actual_product_version = str(desktop.GetVersion())
     return {
         "host": "localhost",
         "transport": "DesktopPlugin",
-        "version": str(desktop.GetVersion()),
+        "version": actual_product_version,
         "pid": int(desktop.GetProcessID()),
         "endpoint_port": int(endpoint_port),
         "endpoint_verified_by_connect": True,
         "desktop_configuration": str(desktop.GetDesktopConfiguration()),
+        "profile": profile_binding(
+            config,
+            actual_product_version=actual_product_version,
+        ),
     }
 
 
 def _assert_identity(
     actual: dict[str, Any],
     expected: dict[str, Any],
+    config: dict[str, Any],
 ) -> None:
+    validate_profile_binding(actual.get("profile"), config, require_actual=True)
+    validate_profile_binding(
+        expected.get("profile"),
+        config,
+        require_actual=True,
+    )
     if (
         actual["host"] != expected["host"]
         or actual["transport"] != expected["transport"]
@@ -382,6 +400,7 @@ def _identity_contract(
         "pid": contract["pid"],
         "port": contract["port"],
         "desktop_configuration": contract["desktop_configuration"],
+        "profile": contract["profile"],
     }
 
 
@@ -474,6 +493,7 @@ def execute_dso_action(
     if operation not in {"audit", "configure", "restore"}:
         raise ContractError("DSO live operation 无效")
     validate_config(config)
+    assert_profile_command(config, "dso-" + operation, execute=True)
 
     if operation != "audit":
         gate_registry(config, allow_registry_mutation)
@@ -618,9 +638,9 @@ def execute_dso_action(
             identity["port"],
         )
         desktop = connection.desktop
-        live_identity = _desktop_identity(desktop, identity["port"])
+        live_identity = _desktop_identity(desktop, identity["port"], config)
         receipt["identity_readback"] = live_identity
-        _assert_identity(live_identity, identity)
+        _assert_identity(live_identity, identity, config)
         adapter = build_production_adapter(
             desktop,
             target_snapshot_path.parent,

@@ -22,7 +22,12 @@ from _common import (
     sha256_bytes,
     sha256_file,
 )
-from hfss_sbr_nfd import parse_nfd_from_config
+from hfss_sbr_nfd import (
+    NFD_PROVENANCE_SCHEMA,
+    line_coordinates,
+    parse_nfd_from_config,
+)
+from hfss_sbr_profiles import validate_profile_binding
 from hfss_sbr_source_contract import configured_scattered_source_contract
 
 CHECKPOINT_SCHEMA = "hfss_sbr_agent/checkpoint/v1"
@@ -132,7 +137,7 @@ def _read_json(path: Path, label: str) -> dict[str, Any]:
 
 def _bound(receipt: dict[str, Any], config: dict[str, Any]) -> None:
     if receipt.get("binding") != config_binding(config):
-        raise ContractError("回执 run/project 绑定不匹配")
+        raise ContractError("receipt profile/run/project binding mismatch")
 
 
 def _exact_keys(value: Any, label: str, keys: set[str]) -> dict[str, Any]:
@@ -217,6 +222,7 @@ def _nfd_evidence_reference(
         {
             "path",
             "sha256",
+            "binding",
             "variation",
             "field_type",
             "solution_name",
@@ -224,6 +230,8 @@ def _nfd_evidence_reference(
             "frequency_hz",
         },
     )
+    if reference["binding"] != config_binding(config):
+        raise ContractError("NFD profile/config binding mismatch")
     variation = _nonempty(reference["variation"], label + ".variation")
     if variation != receipt_variation:
         raise ContractError("NFD variation 与 completion 回执不匹配")
@@ -259,6 +267,7 @@ def _nfd_evidence_reference(
     return path, digest, {
         "path": str(path),
         "sha256": digest,
+        "binding": reference["binding"],
         "variation": variation,
         "field_type": field_type,
         "solution_name": solution_name,
@@ -826,14 +835,28 @@ def _validate_export_receipt(
         )
         != os.path.normcase(str(nfd_path.resolve()))
         or str(exported_nfd.get("sha256", "")).upper() != nfd_hash.upper()
+        or exported_nfd.get("binding") != config_binding(config)
     ):
         raise ContractError("live export NFD reference mismatch")
     live_identity = receipt["live_identity_readback"]
     identity_binding = receipt["identity_binding"]
+    if not isinstance(live_identity, dict) or not isinstance(
+        identity_binding,
+        dict,
+    ):
+        raise ContractError("live export identity readback mismatch")
+    validate_profile_binding(
+        live_identity.get("profile"),
+        config,
+        require_actual=True,
+    )
+    validate_profile_binding(
+        identity_binding.get("profile"),
+        config,
+        require_actual=True,
+    )
     if (
-        not isinstance(live_identity, dict)
-        or not isinstance(identity_binding, dict)
-        or live_identity.get("project_name")
+        live_identity.get("project_name")
         != config["model"]["project_name"]
         or live_identity.get("design_name")
         != config["model"]["design_name"]
@@ -845,6 +868,35 @@ def _validate_export_receipt(
         != identity_binding.get("endpoint_port")
     ):
         raise ContractError("live export identity readback mismatch")
+    nfd_provenance = exported_nfd.get("provenance")
+    if not isinstance(nfd_provenance, dict):
+        nfd_provenance = {
+            "schema_version": NFD_PROVENANCE_SCHEMA,
+            "created_utc": receipt["created_utc"],
+            "producer": "live_profile_nfd_export_receipt",
+            "profile": live_identity["profile"],
+            "content_sha256": nfd_hash,
+            "solution": {
+                "project_name": config["model"]["project_name"],
+                "design_name": config["model"]["design_name"],
+                "analysis_setup": config["sbr"]["setup_name"],
+                "solution_name": receipt["solution_name"],
+                "field_type": receipt["field_type"],
+                "variation": variation,
+            },
+            "data": {
+                "frequency_hz": config["near_field"][
+                    "expected_frequency_hz"
+                ],
+                "rows": config["near_field"]["points"],
+                "columns": config["near_field"]["expected_columns"],
+                "coordinates": line_coordinates(
+                    config["near_field"]["line_start"],
+                    config["near_field"]["line_stop"],
+                    config["near_field"]["points"],
+                ),
+            },
+        }
     parent = receipt["parent_live_execution"]
     if not isinstance(parent, dict):
         raise ContractError("live export parent execution reference is invalid")
@@ -881,6 +933,7 @@ def _validate_export_receipt(
             "sha256": profile["sha256"],
             "claim_scope": profile["claim_scope"],
         },
+        "nfd_provenance": nfd_provenance,
     }
 
 
@@ -1002,12 +1055,6 @@ def validate_completion_receipt(
         sweep,
         expected_sha256=profile_sha256,
     )
-    nfd_audit = parse_nfd_from_config(nfd_path, config)
-    if (
-        nfd_audit["sha256"] != nfd_hash
-        or sha256_file(nfd_path) != nfd_hash
-    ):
-        raise ContractError("NFD SHA256 不匹配")
     live_export = _validate_export_receipt(
         export_path,
         config,
@@ -1016,6 +1063,16 @@ def validate_completion_receipt(
         nfd_hash,
         expected_sha256=export_sha256,
     )
+    nfd_audit = parse_nfd_from_config(
+        nfd_path,
+        config,
+        live_export["nfd_provenance"],
+    )
+    if (
+        nfd_audit["sha256"] != nfd_hash
+        or sha256_file(nfd_path) != nfd_hash
+    ):
+        raise ContractError("NFD SHA256 不匹配")
     parent_action = live_export["parent_live_execution"]["action"]
     configured_variations = expected_variations(config)
     sweep_variations = sweep["expected_variations"]
@@ -1127,6 +1184,7 @@ def create_result_artifact_receipt(
             "nfd": {
                 "path": str(resolved["nfd"]),
                 "sha256": sha256_file(resolved["nfd"]),
+                "binding": config_binding(config),
                 "variation": variation,
                 "field_type": "ScatteredFields",
                 "solution_name": "%s : Sweep" % config["sbr"]["setup_name"],

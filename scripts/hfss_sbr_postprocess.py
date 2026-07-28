@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 from typing import Callable, Iterable
 
+from hfss_sbr_csv import load_csv_complex_fields
 from hfss_sbr_nfd import load_nfd_complex_fields
 
 
@@ -83,6 +84,8 @@ def process_nfd_pair(
     background_nfd: str | Path,
     config: dict[str, Any],
     *,
+    measured_provenance: str | Path | dict[str, Any] | None = None,
+    background_provenance: str | Path | dict[str, Any] | None = None,
     component: str,
     weights: Iterable[complex] | None = None,
     hermitian: bool = True,
@@ -105,8 +108,16 @@ def process_nfd_pair(
         str(background_path)
     ):
         raise ValueError("测量与背景 NFD 不得指向同一文件")
-    measured = load_nfd_complex_fields(measured_path, config)
-    background = load_nfd_complex_fields(background_path, config)
+    measured = load_nfd_complex_fields(
+        measured_path,
+        config,
+        measured_provenance,
+    )
+    background = load_nfd_complex_fields(
+        background_path,
+        config,
+        background_provenance,
+    )
     if component not in measured["components"]:
         raise ValueError("NFD 未配置分量 %s" % component)
     if component not in background["components"]:
@@ -132,6 +143,77 @@ def process_nfd_pair(
         "identical_content_distinct_paths": (
             measured["sha256"] == background["sha256"]
         ),
+        "background_subtracted": difference,
+        "synthesized": combined,
+        "synthesis": (
+            "custom"
+            if combiner is not None
+            else ("u^H E" if hermitian else "u^T E")
+        ),
+    }
+
+
+def process_csv_pair(
+    measured_csv: str | Path,
+    background_csv: str | Path,
+    config: dict[str, Any],
+    *,
+    measured_provenance: str | Path | dict[str, Any] | None = None,
+    background_provenance: str | Path | dict[str, Any] | None = None,
+    component: str,
+    weights: Iterable[complex] | None = None,
+    hermitian: bool = True,
+    combiner: (
+        Callable[[list[complex], list[complex] | None], complex] | None
+    ) = None,
+) -> dict[str, Any]:
+    """Postprocess two strictly validated historical complex-field CSVs."""
+    if not isinstance(component, str) or not component.strip():
+        raise ValueError("component must be a non-empty string")
+    measured_path = Path(measured_csv).resolve()
+    background_path = Path(background_csv).resolve()
+    if os.path.normcase(str(measured_path)) == os.path.normcase(
+        str(background_path)
+    ):
+        raise ValueError(
+            "measured and background CSV must be distinct files"
+        )
+    measured = load_csv_complex_fields(
+        measured_path,
+        config,
+        measured_provenance,
+    )
+    background = load_csv_complex_fields(
+        background_path,
+        config,
+        background_provenance,
+    )
+    if component not in measured["components"]:
+        raise ValueError("historical CSV component is not configured")
+    if component not in background["components"]:
+        raise ValueError("background CSV component is not configured")
+    if measured["coordinates"] != background["coordinates"]:
+        raise ValueError(
+            "measured/background historical CSV coordinates differ"
+        )
+    difference = subtract_background(
+        measured["components"][component],
+        background["components"][component],
+    )
+    combined = synthesize(
+        difference,
+        weights,
+        hermitian=hermitian,
+        combiner=combiner,
+    )
+    return {
+        "schema_version": (
+            "hfss_sbr_agent/historical_csv_pair_postprocess/v2"
+        ),
+        "component": component,
+        "coordinates": measured["coordinates"],
+        "measured_audit": measured["audit"],
+        "background_audit": background["audit"],
         "background_subtracted": difference,
         "synthesized": combined,
         "synthesis": (

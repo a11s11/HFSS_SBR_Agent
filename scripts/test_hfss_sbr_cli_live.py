@@ -17,6 +17,7 @@ from hfss_sbr_build_ironpython import (
     model_contract_fingerprint,
 )
 from hfss_sbr_selfcheck import sample_config
+from hfss_sbr_profiles import profile_binding
 
 
 class _Optimetrics:
@@ -154,6 +155,10 @@ class CliLiveTests(unittest.TestCase):
                 "creation_time": "2026-01-01T00:00:00Z",
                 "desktop_configuration": "All",
                 "source_wrapper": "invoke_attached_aedt.ps1",
+                "profile": profile_binding(
+                    self.config,
+                    actual_product_version="2026.1",
+                ),
             },
         )
 

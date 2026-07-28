@@ -8,6 +8,8 @@ from typing import Any
 
 from _common import (
     ContractError,
+    PROFILE_2023,
+    PROFILE_2026,
     atomic_json,
     atomic_text,
     canonical_json_hash,
@@ -18,6 +20,7 @@ from _common import (
     sha256_file,
 )
 from example_rotating_plate_builder import model_parameters
+from hfss_sbr_profiles import load_profile_sbr_contract
 
 
 PAYLOAD_SCHEMA = "hfss_sbr_agent/ironpython_payload/v1"
@@ -26,7 +29,7 @@ FROZEN_CONTRACT_PROVENANCE = (
     "sanitized from locally validated HFSS 2026.1 builder"
 )
 FROZEN_CONTRACT_SHA256 = (
-    "BBEFEBE29BC09F1D713FD06F5B12A3AD831CBC1C5814DEAAFA7350B6F46DDCF6"
+    "34A78FBBB3CFE97BD8C4E1D372C5872BD36EC1146C464A7185F81B0870726661"
 )
 FROZEN_CONTRACT_PATH = Path(__file__).with_name(
     "hfss2026_1_sbr_contract.json"
@@ -47,24 +50,18 @@ _PLACEHOLDER_TYPES = {
 }
 
 
-def load_frozen_contract() -> dict[str, Any]:
-    if sha256_file(FROZEN_CONTRACT_PATH) != FROZEN_CONTRACT_SHA256:
-        raise ContractError("HFSS 2026.1 冻结 API fixture SHA256 漂移")
-    sidecar = FROZEN_CONTRACT_SHA_PATH.read_text(encoding="ascii").split()
-    if not sidecar or sidecar[0].upper() != FROZEN_CONTRACT_SHA256:
-        raise ContractError("HFSS 2026.1 fixture SHA256 sidecar 不匹配")
-    try:
-        fixture = json.loads(
-            FROZEN_CONTRACT_PATH.read_text(encoding="utf-8")
-        )
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise ContractError("HFSS 2026.1 冻结 API fixture 无法解析") from exc
+def load_frozen_contract(profile_id: str = PROFILE_2026) -> dict[str, Any]:
+    fixture = load_profile_sbr_contract(profile_id)["document"]
+    product_version = (
+        "2023.1" if profile_id == PROFILE_2023 else "2026.1"
+    )
     if (
-        fixture.get("schema_version") != FROZEN_CONTRACT_SCHEMA
-        or fixture.get("provenance") != FROZEN_CONTRACT_PROVENANCE
-        or fixture.get("toolchain") != "HFSS 2026.1"
+        fixture.get("schema_version")
+        != "hfss_sbr_agent/hfss%s_sbr_contract/v1"
+        % product_version.replace(".", "_")
+        or fixture.get("toolchain") != "HFSS " + product_version
     ):
-        raise ContractError("HFSS 2026.1 冻结 API fixture 元数据漂移")
+        raise ContractError("HFSS frozen API fixture metadata drift")
     contracts = fixture.get("contracts")
     if not isinstance(contracts, dict) or set(contracts) != set(
         _CONTRACT_METHODS
@@ -178,7 +175,7 @@ def _resolve_contract_node(node: Any, values: dict[str, Any]) -> Any:
 
 
 def resolve_api_contract(config: dict[str, Any]) -> dict[str, list[Any]]:
-    fixture = load_frozen_contract()
+    fixture = load_frozen_contract(config["toolchain"]["profile_id"])
     values = _placeholder_values(config)
     return {
         name: _resolve_contract_node(entry["positional_args"], values)
@@ -193,7 +190,9 @@ def model_contract_fingerprint(config: dict[str, Any]) -> str:
             "config_semantic_sha256": config_binding(config)[
                 "config_semantic_sha256"
             ],
-            "frozen_contract_sha256": FROZEN_CONTRACT_SHA256,
+            "frozen_contract_sha256": load_profile_sbr_contract(
+                config["toolchain"]["profile_id"]
+            )["sha256"],
             "payload_schema": PAYLOAD_SCHEMA,
             "source_adapter_sha256": config["model"]["source_adapter"][
                 "sha256"
@@ -205,12 +204,13 @@ def model_contract_fingerprint(config: dict[str, Any]) -> str:
 def _payload_source(
     parameters: dict[str, Any],
     adapter_source: str,
+    profile_id: str,
 ) -> str:
     # Preserve the frozen fixture's contract order; nested AEDT arrays are
     # order-sensitive and must not be re-sorted during payload serialization.
     encoded = json.dumps(parameters, ensure_ascii=True, sort_keys=False)
     template = r'''# -*- coding: utf-8 -*-
-"""Generated HFSS 2026.1 SBR+ modeling payload.
+"""Generated HFSS __PRODUCT_VERSION__ SBR+ modeling payload.
 
 This payload creates and saves a model.  It intentionally contains no solve,
 analyze, shutdown, or application-quit operation.
@@ -245,12 +245,7 @@ if (
 oDesktop.NewProject()
 oProject = oDesktop.GetActiveProject()
 oProject.SaveAs(P["project_path"], False)
-oProject.InsertDesign("HFSS", P["design_name"], "DrivenModal", "")
-oDesign = oProject.SetActiveDesign(P["design_name"])
-oDesign.SetSolutionType(
-    "SBR+",
-    ["NAME:Options", "EnableAutoOpen:=", False]
-)
+__NEW_DESIGN_CONTRACT__
 oEditor = oDesign.SetActiveEditor("3D Modeler")
 oEditor.SetModelUnits([
     "NAME:Units Parameter",
@@ -475,6 +470,14 @@ ScriptEnv.Release()
     rendered = (
         template.replace("__PAYLOAD_JSON__", repr(encoded))
         .replace("__SOURCE_ADAPTER_CODE__", adapter_source.rstrip())
+        .replace(
+            "__NEW_DESIGN_CONTRACT__",
+            _new_design_source(profile_id),
+        )
+        .replace(
+            "__PRODUCT_VERSION__",
+            "2023.1" if profile_id == PROFILE_2023 else "2026.1",
+        )
     )
     initialize = 'ScriptEnv.Initialize("Ansoft.ElectronicsDesktop")\n'
     release = "\nScriptEnv.Release()\n"
@@ -493,6 +496,56 @@ ScriptEnv.Release()
         + "    ScriptEnv.Release()\n"
     )
     return prefix + guarded + suffix
+
+
+def _new_design_source(profile_id: str) -> str:
+    design = load_profile_sbr_contract(profile_id)["document"]["new_design"]
+    if profile_id == PROFILE_2023:
+        expected = [
+            "HFSS",
+            {"$placeholder": "model.design_name"},
+            "SBR+",
+            "",
+        ]
+        if (
+            design.get("insert_design", {}).get("positional_args")
+            != expected
+            or design.get("set_solution_type") is not None
+        ):
+            raise ContractError("HFSS 2023.1 new-design contract drift")
+        return (
+            'oProject.InsertDesign("HFSS", P["design_name"], "SBR+", "")\n'
+            'oDesign = oProject.SetActiveDesign(P["design_name"])'
+        )
+    if profile_id == PROFILE_2026:
+        expected = [
+            "HFSS",
+            {"$placeholder": "model.design_name"},
+            "DrivenModal",
+            "",
+        ]
+        solution = design.get("set_solution_type")
+        if (
+            design.get("insert_design", {}).get("positional_args")
+            != expected
+            or not isinstance(solution, dict)
+            or solution.get("positional_args")
+            != [
+                "SBR+",
+                ["NAME:Options", "EnableAutoOpen:=", False],
+            ]
+        ):
+            raise ContractError("HFSS 2026.1 new-design contract drift")
+        return (
+            'oProject.InsertDesign("HFSS", P["design_name"], '
+            '"DrivenModal", "")\n'
+            'oDesign = oProject.SetActiveDesign(P["design_name"])\n'
+            'oDesign.SetSolutionType(\n'
+            '    "SBR+",\n'
+            '    ["NAME:Options", "EnableAutoOpen:=", False]\n'
+            ')'
+        )
+    raise ContractError("unsupported exact HFSS profile: %s" % profile_id)
 
 
 def render_payload(config: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -521,7 +574,11 @@ def render_payload(config: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         "sha256": model_contract_fingerprint(config),
     }
     parameters["api_contract"] = resolve_api_contract(config)
-    source = _payload_source(parameters, adapter_source)
+    source = _payload_source(
+        parameters,
+        adapter_source,
+        config["toolchain"]["profile_id"],
+    )
     try:
         compile(source, "<deterministic_hfss_payload>", "exec")
     except SyntaxError as exc:
@@ -564,7 +621,9 @@ def generate(
         state="generated_not_executed",
         executed=False,
         source_adapter=adapter_audit,
-        frozen_contract_sha256=FROZEN_CONTRACT_SHA256,
+        frozen_contract_sha256=load_profile_sbr_contract(
+            config["toolchain"]["profile_id"]
+        )["sha256"],
         model_contract_fingerprint=model_contract_fingerprint(config),
         model_fingerprint_variable=MODEL_FINGERPRINT_VARIABLE,
     )

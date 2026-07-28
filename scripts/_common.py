@@ -1,6 +1,7 @@
 """Shared contracts for the public, offline-first HFSS SBR+ skill."""
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import hashlib
 import json
@@ -11,8 +12,15 @@ import tempfile
 from pathlib import Path
 from typing import Any, Iterable
 
-CONFIG_SCHEMA = "hfss_sbr_agent/v1"
+CONFIG_SCHEMA = "hfss_sbr_agent/v2"
+LEGACY_CONFIG_SCHEMA = "hfss_sbr_agent/v1"
 RECEIPT_SCHEMA = "hfss_sbr_agent/receipt/v1"
+PROFILE_2023 = "hfss-2023.1-legacy"
+PROFILE_2026 = "hfss-2026.1-live"
+PROFILE_VERSIONS = {
+    PROFILE_2023: "2023.1",
+    PROFILE_2026: "2026.1",
+}
 TOOLCHAIN_VERSION = "2026.1"
 LOCAL_HOST = "localhost"
 DEFAULT_MAX_PATH = 220
@@ -293,13 +301,13 @@ def _validate_component_columns(value: Any, expected_columns: int) -> dict[str, 
 def validate_config(config: dict[str, Any]) -> dict[str, Any]:
     config = _object(config, "配置根节点")
     top = (
-        "schema_version", "workspace", "run_root", "project_path", "toolchain",
+        "schema", "workspace", "run_root", "project_path", "toolchain",
         "model", "sbr", "target", "ground", "near_field", "optimetrics",
         "compute", "dso", "exports", "validation", "safety",
     )
     _exact_keys(config, "配置根节点", top)
-    if config["schema_version"] != CONFIG_SCHEMA:
-        raise ContractError("schema_version 必须为 %s" % CONFIG_SCHEMA)
+    if config["schema"] != CONFIG_SCHEMA:
+        raise ContractError("schema 必须严格为 %s" % CONFIG_SCHEMA)
 
     validation = _object(config["validation"], "validation")
     _exact_keys(
@@ -324,9 +332,24 @@ def validate_config(config: dict[str, Any]) -> dict[str, Any]:
         raise ContractError("project_path 必须是 run_root 内的 .aedt 文件")
 
     toolchain = _object(config["toolchain"], "toolchain")
-    _exact_keys(toolchain, "toolchain", ("version", "host"))
-    if toolchain["version"] != TOOLCHAIN_VERSION or toolchain["host"] != LOCAL_HOST:
-        raise ContractError("toolchain 必须锁定 version=2026.1, host=localhost")
+    _exact_keys(
+        toolchain,
+        "toolchain",
+        ("profile_id", "product_version", "host"),
+    )
+    profile_id = toolchain["profile_id"]
+    product_version = toolchain["product_version"]
+    if (
+        type(profile_id) is not str
+        or type(product_version) is not str
+        or profile_id not in PROFILE_VERSIONS
+        or PROFILE_VERSIONS[profile_id] != product_version
+        or toolchain["host"] != LOCAL_HOST
+    ):
+        raise ContractError(
+            "toolchain must be one exact supported profile/product pair "
+            "on host=localhost"
+        )
 
     model = _object(config["model"], "model")
     _exact_keys(
@@ -548,7 +571,7 @@ def validate_config(config: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
-def read_config(path: str | Path) -> dict[str, Any]:
+def _read_config_document(path: str | Path) -> dict[str, Any]:
     source = Path(path)
     if not source.is_file():
         raise ContractError("配置文件不存在: %s" % source)
@@ -563,7 +586,51 @@ def read_config(path: str | Path) -> dict[str, Any]:
             data = json.loads(source.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ContractError("配置无法读取或解析: %s" % exc) from exc
-    return validate_config(data)
+    if not isinstance(data, dict):
+        raise ContractError("配置根节点必须是对象")
+    return data
+
+
+def read_config(path: str | Path) -> dict[str, Any]:
+    return validate_config(_read_config_document(path))
+
+
+def migrate_v1_config(config: dict[str, Any]) -> dict[str, Any]:
+    """Convert the released v1 shape to the exact v2 2026.1 profile."""
+    source = _object(config, "legacy configuration root")
+    legacy_top = (
+        "schema_version", "workspace", "run_root", "project_path", "toolchain",
+        "model", "sbr", "target", "ground", "near_field", "optimetrics",
+        "compute", "dso", "exports", "validation", "safety",
+    )
+    _exact_keys(source, "legacy configuration root", legacy_top)
+    if source["schema_version"] != LEGACY_CONFIG_SCHEMA:
+        raise ContractError(
+            "migrate-config accepts only %s input" % LEGACY_CONFIG_SCHEMA
+        )
+    legacy_toolchain = _object(source["toolchain"], "legacy toolchain")
+    _exact_keys(legacy_toolchain, "legacy toolchain", ("version", "host"))
+    if (
+        legacy_toolchain["version"] != "2026.1"
+        or legacy_toolchain["host"] != LOCAL_HOST
+    ):
+        raise ContractError(
+            "legacy toolchain must be exactly version=2026.1, host=localhost"
+        )
+    migrated = copy.deepcopy(source)
+    migrated.pop("schema_version")
+    migrated["schema"] = CONFIG_SCHEMA
+    migrated["toolchain"] = {
+        "profile_id": PROFILE_2026,
+        "product_version": "2026.1",
+        "host": LOCAL_HOST,
+    }
+    return validate_config(migrated)
+
+
+def read_v1_config_for_migration(path: str | Path) -> dict[str, Any]:
+    """Read v1 only through the explicit migration boundary."""
+    return migrate_v1_config(_read_config_document(path))
 
 
 def resolve_output(path: str | Path, overwrite: bool = False, max_len: int = DEFAULT_MAX_PATH) -> Path:
@@ -610,7 +677,9 @@ def gate_registry(config: dict[str, Any], cli_flag: bool) -> None:
         )
 
 
-def config_binding(config: dict[str, Any]) -> dict[str, str]:
+def config_binding(config: dict[str, Any]) -> dict[str, Any]:
+    from hfss_sbr_profiles import profile_binding
+
     semantic = {
         key: value for key, value in config.items() if key != "safety"
     }
@@ -621,6 +690,7 @@ def config_binding(config: dict[str, Any]) -> dict[str, str]:
             str(Path(config["project_path"]).resolve()).lower().encode("utf-8")
         ),
         "config_semantic_sha256": canonical_json_hash(semantic),
+        "profile": profile_binding(config),
     }
 
 

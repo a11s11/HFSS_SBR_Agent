@@ -1,7 +1,34 @@
 {
+  "schema": "hfss_sbr_agent/sbr_contract/v2",
   "schema_version": "hfss_sbr_agent/hfss2026_1_sbr_contract/v1",
+  "profile_id": "hfss-2026.1-live",
+  "product_version": "2026.1",
   "provenance": "sanitized from locally validated HFSS 2026.1 builder",
   "toolchain": "HFSS 2026.1",
+  "new_design": {
+    "insert_design": {
+      "method": "Project.InsertDesign",
+      "positional_args": [
+        "HFSS",
+        {
+          "$placeholder": "model.design_name"
+        },
+        "DrivenModal",
+        ""
+      ]
+    },
+    "set_solution_type": {
+      "method": "Design.SetSolutionType",
+      "positional_args": [
+        "SBR+",
+        [
+          "NAME:Options",
+          "EnableAutoOpen:=",
+          false
+        ]
+      ]
+    }
+  },
   "contracts": {
     "near_field_line": {
       "method": "RadField.InsertNearFieldLineSetup",

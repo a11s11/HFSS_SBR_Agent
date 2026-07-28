@@ -27,6 +27,7 @@ from hfss_sbr_build_ironpython import (
     MODEL_FINGERPRINT_VARIABLE,
     model_contract_fingerprint,
 )
+from hfss_sbr_profiles import profile_binding
 
 
 ALLOCATION_SCHEMA = "hfss_sbr_agent/batch_allocation_evidence/v1"
@@ -175,6 +176,7 @@ class NfdVariationBindingTests(unittest.TestCase):
         return {
             "path": str(nfd),
             "sha256": sha256_file(nfd),
+            "binding": config_binding(self.config),
             "variation": variation,
             "field_type": "ScatteredFields",
             "solution_name": "SBRSetup : Sweep",
@@ -233,6 +235,7 @@ class NfdVariationBindingTests(unittest.TestCase):
                     "model_contract_fingerprint": (
                         model_contract_fingerprint(self.config)
                     ),
+                    "profile": profile_binding(self.config),
                 },
                 "identity_readback": {
                     "transport": "DesktopPlugin",
@@ -240,6 +243,10 @@ class NfdVariationBindingTests(unittest.TestCase):
                     "pid": 4321,
                     "endpoint_port": 50051,
                     "desktop_configuration": "All",
+                    "profile": profile_binding(
+                        self.config,
+                        actual_product_version="2026.1.0",
+                    ),
                 },
                 "pre_resume_idle_audit": None,
                 "solver_calls": [
@@ -269,6 +276,10 @@ class NfdVariationBindingTests(unittest.TestCase):
             "project_path": self.config["project_path"],
             "project_name": self.config["model"]["project_name"],
             "design_name": self.config["model"]["design_name"],
+            "profile": profile_binding(
+                self.config,
+                actual_product_version="2026.1",
+            ),
         }
         live_export = self.receipt_root / ("live_export_%s.json" % index)
         atomic_json(
@@ -318,6 +329,7 @@ class NfdVariationBindingTests(unittest.TestCase):
                 "nfd": {
                     "path": str(nfd),
                     "sha256": sha256_file(nfd),
+                    "binding": config_binding(self.config),
                 },
                 "formal_completion_created": False,
             },

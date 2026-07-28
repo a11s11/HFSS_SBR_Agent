@@ -16,6 +16,7 @@ from _common import (
     sha256_file,
 )
 from hfss_sbr_nfd import parse_nfd_from_config
+from hfss_sbr_csv import parse_csv_from_config
 from hfss_sbr_source_contract import configured_scattered_source_contract
 
 DYNAMIC_EXECUTION_PRIMITIVES = {
@@ -175,9 +176,15 @@ def validate_script_static(path: str | Path, mode: str = "strict") -> dict[str, 
     source_path = Path(path)
     try:
         source = source_path.read_text(encoding="utf-8-sig")
-        tree = ast.parse(source, filename=str(source_path))
-    except (OSError, UnicodeError, SyntaxError) as exc:
+    except (OSError, UnicodeError) as exc:
         raise ContractError("脚本无法静态解析: %s" % exc) from exc
+    try:
+        tree = ast.parse(source, filename=str(source_path))
+    except SyntaxError as exc:
+        raise ContractError(
+            "脚本不满足保守 IronPython 2.7 语法子集: 主机解析失败: %s"
+            % exc
+        ) from exc
     if mode not in ("strict", "model_payload"):
         raise ContractError("静态验证 mode 仅允许 strict/model_payload")
     ironpython_violations = _ironpython27_subset_violations(tree)
@@ -665,7 +672,7 @@ def validate_receipt(
         raise ContractError("旧回执或 schema_version 不受支持")
     require_not_future_utc(receipt.get("created_utc"))
     if receipt.get("binding") != config_binding(config):
-        raise ContractError("回执 run/project 绑定不匹配")
+        raise ContractError("receipt profile/run/project binding mismatch")
     if kind is not None and receipt.get("kind") != kind:
         raise ContractError("回执 kind 不匹配")
     return True
@@ -687,12 +694,15 @@ def validate(
     config_path: str | Path,
     receipt_paths: list[str] | None = None,
     nfd_paths: list[str] | None = None,
+    nfd_evidence_paths: list[str] | None = None,
+    csv_paths: list[str] | None = None,
+    csv_evidence_paths: list[str] | None = None,
     script_paths: list[str] | None = None,
     script_mode: str = "strict",
 ) -> dict[str, Any]:
     config = read_config(config_path)
     result: dict[str, Any] = {
-        "config_schema": config["schema_version"],
+        "config_schema": config["schema"],
         "config_pass": True,
     }
     result["source_adapter"] = validate_source_adapter(config)
@@ -702,7 +712,26 @@ def validate(
         validate_receipt(value, config)
         receipts.append({"path": str(Path(path).resolve()), "sha256": sha256_file(path)})
     result["receipts"] = receipts
-    result["nfd"] = [parse_nfd_from_config(path, config) for path in (nfd_paths or [])]
+    selected_nfd = nfd_paths or []
+    selected_evidence = nfd_evidence_paths or []
+    if len(selected_nfd) != len(selected_evidence):
+        raise ContractError(
+            "each profile-scoped NFD requires one provenance evidence input"
+        )
+    result["nfd"] = [
+        parse_nfd_from_config(path, config, evidence)
+        for path, evidence in zip(selected_nfd, selected_evidence)
+    ]
+    selected_csv = csv_paths or []
+    selected_csv_evidence = csv_evidence_paths or []
+    if len(selected_csv) != len(selected_csv_evidence):
+        raise ContractError(
+            "each historical CSV requires one provenance evidence input"
+        )
+    result["csv"] = [
+        parse_csv_from_config(path, config, evidence)
+        for path, evidence in zip(selected_csv, selected_csv_evidence)
+    ]
     result["scripts"] = [
         validate_script_static(path, mode=script_mode)
         for path in (script_paths or [])

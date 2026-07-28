@@ -18,6 +18,7 @@ from _common import (
     validate_config,
 )
 from hfss_sbr_attach import attachment_contract
+from hfss_sbr_profiles import profile_binding
 from hfss_sbr_batch import (
     execution_intent,
     expected_variations,
@@ -39,6 +40,7 @@ from hfss_sbr_nfd import parse_nfd_from_config
 from hfss_sbr_postprocess import subtract_background, synthesize
 from hfss_sbr_selfcheck import (
     assert_clean_process_status,
+    nfd_provenance,
     nfd_text,
     sample_config,
 )
@@ -80,7 +82,7 @@ class SbrContractTests(unittest.TestCase):
         with self.assertRaises(ContractError):
             validate_config(bad)
         bad = json.loads(json.dumps(self.config))
-        bad["toolchain"]["version"] = "2026.2"
+        bad["toolchain"]["product_version"] = "2026.2"
         with self.assertRaises(ContractError):
             validate_config(bad)
         bad = json.loads(json.dumps(self.config))
@@ -582,7 +584,14 @@ class SbrContractTests(unittest.TestCase):
     def test_nfd_rejects_bad_mixed_row_wrong_frequency_coordinates_and_zero(self):
         good = self.root / "good.nfd"
         good.write_text(nfd_text(), encoding="utf-8")
-        self.assertEqual(parse_nfd_from_config(good, self.config)["rows"], 3)
+        self.assertEqual(
+            parse_nfd_from_config(
+                good,
+                self.config,
+                nfd_provenance(self.config, good),
+            )["rows"],
+            3,
+        )
         fixtures = {
             "empty_header.nfd": "\n".join(nfd_text().splitlines()[2:]) + "\n",
             "bad_columns.nfd": nfd_text(bad_columns=True),
@@ -596,7 +605,11 @@ class SbrContractTests(unittest.TestCase):
             path = self.root / name
             path.write_text(content, encoding="utf-8")
             with self.subTest(name=name), self.assertRaises(ContractError):
-                parse_nfd_from_config(path, self.config)
+                parse_nfd_from_config(
+                    path,
+                    self.config,
+                    nfd_provenance(self.config, path),
+                )
 
     def test_cli_build_validate_forward_path(self):
         config_path = self.root / "config.json"
@@ -604,6 +617,11 @@ class SbrContractTests(unittest.TestCase):
         payload = Path(self.config["exports"]["payload_dir"]) / "cli_payload.py"
         nfd = self.root / "cli.nfd"
         nfd.write_text(nfd_text(), encoding="utf-8")
+        nfd_evidence = self.root / "cli-nfd-provenance.json"
+        atomic_json(
+            nfd_evidence,
+            nfd_provenance(self.config, nfd),
+        )
         self.assertEqual(
             cli_main(["preflight", "--config", str(config_path)]),
             0,
@@ -648,6 +666,8 @@ class SbrContractTests(unittest.TestCase):
                     "model_payload",
                     "--nfd",
                     str(nfd),
+                    "--nfd-evidence",
+                    str(nfd_evidence),
                 ]
             ),
             0,
@@ -727,6 +747,10 @@ class SbrContractTests(unittest.TestCase):
             "creation_time": creation,
             "desktop_configuration": "DesktopPlugin-local",
             "source_wrapper": "invoke_attached_aedt.ps1",
+            "profile": profile_binding(
+                self.config,
+                actual_product_version="2026.1",
+            ),
         }
         evidence_path = self.root / "identity.json"
         atomic_json(evidence_path, evidence)

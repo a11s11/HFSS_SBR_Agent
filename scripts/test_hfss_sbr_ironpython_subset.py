@@ -104,6 +104,15 @@ class IronPythonSubsetTests(unittest.TestCase):
                 ):
                     validator.validate_script_static(path, mode=mode)
 
+    def test_host_parse_error_preserves_ironpython27_boundary(self):
+        path = self._write("host_parse_error.py", "value = (\n")
+        for mode in ("strict", "model_payload"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(
+                ContractError,
+                "IronPython 2\\.7",
+            ):
+                validator.validate_script_static(path, mode=mode)
+
     def test_f_string_exact_signature_adapter_is_rejected(self):
         adapter = self._write(
             "fstring_adapter.py",

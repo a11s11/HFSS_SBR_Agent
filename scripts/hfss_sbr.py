@@ -13,12 +13,14 @@ from typing import Any
 from _common import (
     ContractError,
     assert_preflight_paths,
+    atomic_create_json,
     atomic_json,
     canonical_json_hash,
     gate_registry,
     gate_solve,
     make_receipt,
     read_config,
+    read_v1_config_for_migration,
     resolve_output,
     sha256_file,
     utc_now,
@@ -38,9 +40,17 @@ from hfss_sbr_live_runner import (
     execute_live_request,
 )
 from hfss_sbr_postprocess import (
+    process_csv_pair,
     process_nfd_pair,
     subtract_background,
     synthesize,
+)
+from hfss_sbr_profiles import (
+    assert_profile_command,
+    compatibility_matrix,
+    load_profile_descriptor,
+    load_profile_sbr_contract,
+    profile_binding,
 )
 from hfss_sbr_receipts import make_shareable_artifact, read_json_object
 from hfss_sbr_validate import validate
@@ -53,7 +63,7 @@ def _reserve_live_receipt(
     config_path: str,
     receipt_path: str,
     command: str,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """Atomically reserve the final receipt before any live attachment."""
     config = read_config(config_path)
     max_length = int(config["validation"]["max_path_length"])
@@ -82,6 +92,7 @@ def _reserve_live_receipt(
         "command": command,
         "reservation_token": token,
         "config_semantic_sha256": canonical_json_hash(config),
+        "profile": profile_binding(config),
         "formal_completion_created": False,
     }
     encoded = (
@@ -114,12 +125,16 @@ def _reserve_live_receipt(
         raise
     else:
         os.close(descriptor)
-    return {"path": str(output), "token": token}
+    return {
+        "path": str(output),
+        "token": token,
+        "profile": marker["profile"],
+    }
 
 
 def _assert_live_reservation(
     output: Path,
-    reservation: dict[str, str],
+    reservation: dict[str, Any],
 ) -> None:
     if output != Path(reservation["path"]).resolve():
         raise ContractError("live receipt reservation path mismatch")
@@ -134,6 +149,10 @@ def _assert_live_reservation(
         or marker.get("status") != "reserved_before_live_attachment"
     ):
         raise ContractError("live receipt reservation changed before commit")
+    if marker.get("profile") != reservation["profile"]:
+        raise ContractError(
+            "live receipt reservation profile binding changed before commit"
+        )
 
 
 def _emit(
@@ -143,7 +162,7 @@ def _emit(
     shareable: bool = False,
     config_path: str | None = None,
     local_receipt_root: str | Path | None = None,
-    live_reservation: dict[str, str] | None = None,
+    live_reservation: dict[str, Any] | None = None,
 ) -> int:
     emitted = make_shareable_artifact(result) if shareable else result
     if receipt_path:
@@ -247,8 +266,8 @@ def _preflight(config_path: str) -> dict[str, Any]:
         "preflight",
         config,
         config_sha256=sha256_file(config_path),
-        toolchain_version="2026.1",
-        host="localhost",
+        toolchain_version=config["toolchain"]["product_version"],
+        host=config["toolchain"]["host"],
         path_gates=paths,
         source_adapter=adapter,
         solver_started=False,
@@ -281,7 +300,7 @@ def _status(config_path: str, checkpoint: str | None) -> dict[str, Any]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hfss_sbr.py",
-        description="HFSS 2026.1 SBR+ offline-safe workflow",
+        description="Version-profiled HFSS SBR+ offline-safe workflow",
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -344,7 +363,13 @@ def build_parser() -> argparse.ArgumentParser:
     post.add_argument("--measured")
     post.add_argument("--background")
     post.add_argument("--measured-nfd")
+    post.add_argument("--measured-nfd-evidence")
     post.add_argument("--background-nfd")
+    post.add_argument("--background-nfd-evidence")
+    post.add_argument("--measured-csv")
+    post.add_argument("--measured-csv-evidence")
+    post.add_argument("--background-csv")
+    post.add_argument("--background-csv-evidence")
     post.add_argument("--component")
     post.add_argument("--weights")
     post.add_argument("--non-hermitian", action="store_true")
@@ -352,6 +377,17 @@ def build_parser() -> argparse.ArgumentParser:
     validator = commands.add_parser("validate")
     _add_config(validator)
     validator.add_argument("--nfd", action="append", default=[])
+    validator.add_argument(
+        "--nfd-evidence",
+        action="append",
+        default=[],
+    )
+    validator.add_argument("--csv", action="append", default=[])
+    validator.add_argument(
+        "--csv-evidence",
+        action="append",
+        default=[],
+    )
     validator.add_argument("--input-receipt", action="append", default=[])
     validator.add_argument("--script", action="append", default=[])
     validator.add_argument(
@@ -364,6 +400,11 @@ def build_parser() -> argparse.ArgumentParser:
     redactor.add_argument("--input", required=True)
     redactor.add_argument("--output", required=True)
 
+    commands.add_parser("compatibility")
+    migration = commands.add_parser("migrate-config")
+    migration.add_argument("--config", required=True)
+    migration.add_argument("--output", required=True)
+
     commands.add_parser("selfcheck")
     return parser
 
@@ -375,7 +416,7 @@ def main(
     compile_probe_runner: Any | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
-    live_reservation: dict[str, str] | None = None
+    live_reservation: dict[str, Any] | None = None
 
     def emit(
         result: dict[str, Any],
@@ -390,6 +431,36 @@ def main(
         )
 
     try:
+        if args.command == "compatibility":
+            print(
+                json.dumps(
+                    compatibility_matrix(),
+                    ensure_ascii=False,
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+            return 0
+        if args.command == "migrate-config":
+            migrated = read_v1_config_for_migration(args.config)
+            output = resolve_output(args.output)
+            atomic_create_json(output, migrated)
+            print(
+                json.dumps(
+                    migrated,
+                    ensure_ascii=False,
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+            return 0
+        if getattr(args, "config", None):
+            command_config = read_config(args.config)
+            assert_profile_command(
+                command_config,
+                args.command,
+                execute=bool(getattr(args, "execute", False)),
+            )
         if getattr(args, "execute", False):
             if not getattr(args, "receipt", None):
                 raise ContractError(
@@ -633,10 +704,26 @@ def main(
             nfd_requested = (
                 args.measured_nfd is not None
                 or args.background_nfd is not None
+                or args.measured_nfd_evidence is not None
+                or args.background_nfd_evidence is not None
             )
-            if json_requested == nfd_requested:
+            csv_requested = (
+                args.measured_csv is not None
+                or args.background_csv is not None
+                or args.measured_csv_evidence is not None
+                or args.background_csv_evidence is not None
+            )
+            if sum(
+                bool(item)
+                for item in (
+                    json_requested,
+                    nfd_requested,
+                    csv_requested,
+                )
+            ) != 1:
                 raise ContractError(
-                    "postprocess 必须且只能选择 JSON 或 NFD 一种输入模式"
+                    "postprocess must select exactly one input mode: "
+                    "JSON, profile-bound NFD, or historical CSV"
                 )
             if json_requested:
                 if args.measured is None or args.background is None:
@@ -661,7 +748,15 @@ def main(
                 input_fields: dict[str, Any] = {
                     "input_mode": "json_complex_vectors",
                 }
-            else:
+            elif nfd_requested:
+                if (
+                    args.measured_nfd_evidence is None
+                    or args.background_nfd_evidence is None
+                ):
+                    raise ContractError(
+                        "NFD mode requires measured/background provenance "
+                        "evidence"
+                    )
                 if (
                     args.measured_nfd is None
                     or args.background_nfd is None
@@ -675,6 +770,8 @@ def main(
                     args.measured_nfd,
                     args.background_nfd,
                     config,
+                    measured_provenance=args.measured_nfd_evidence,
+                    background_provenance=args.background_nfd_evidence,
                     component=args.component,
                     weights=weights,
                     hermitian=not args.non_hermitian,
@@ -687,6 +784,45 @@ def main(
                     "coordinates": processed["coordinates"],
                     "measured_nfd": processed["measured_audit"],
                     "background_nfd": processed["background_audit"],
+                }
+            else:
+                if (
+                    args.measured_csv_evidence is None
+                    or args.background_csv_evidence is None
+                ):
+                    raise ContractError(
+                        "historical CSV mode requires measured/background "
+                        "provenance evidence"
+                    )
+                if (
+                    args.measured_csv is None
+                    or args.background_csv is None
+                    or args.component is None
+                ):
+                    raise ContractError(
+                        "historical CSV mode requires measured/background "
+                        "CSV paths and --component"
+                    )
+                processed = process_csv_pair(
+                    args.measured_csv,
+                    args.background_csv,
+                    config,
+                    measured_provenance=args.measured_csv_evidence,
+                    background_provenance=args.background_csv_evidence,
+                    component=args.component,
+                    weights=weights,
+                    hermitian=not args.non_hermitian,
+                )
+                fields = processed["background_subtracted"]
+                combined = processed["synthesized"]
+                input_fields = {
+                    "input_mode": (
+                        "validated_historical_csv_component"
+                    ),
+                    "component": processed["component"],
+                    "coordinates": processed["coordinates"],
+                    "measured_csv": processed["measured_audit"],
+                    "background_csv": processed["background_audit"],
                 }
             result = make_receipt(
                 "postprocess",
@@ -709,6 +845,9 @@ def main(
                 config_path=args.config,
                 receipt_paths=args.input_receipt,
                 nfd_paths=args.nfd,
+                nfd_evidence_paths=args.nfd_evidence,
+                csv_paths=args.csv,
+                csv_evidence_paths=args.csv_evidence,
                 script_paths=args.script,
                 script_mode=args.script_mode,
             )
