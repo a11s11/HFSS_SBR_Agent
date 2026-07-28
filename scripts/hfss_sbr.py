@@ -13,6 +13,7 @@ from typing import Any
 from _common import (
     ContractError,
     assert_preflight_paths,
+    atomic_create_json,
     atomic_json,
     canonical_json_hash,
     gate_registry,
@@ -414,7 +415,7 @@ def main(
         if args.command == "migrate-config":
             migrated = read_v1_config_for_migration(args.config)
             output = resolve_output(args.output)
-            atomic_json(output, migrated)
+            atomic_create_json(output, migrated)
             print(
                 json.dumps(
                     migrated,
