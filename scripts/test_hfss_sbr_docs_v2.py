@@ -317,6 +317,7 @@ class V2PublicDocumentationTests(unittest.TestCase):
         self.assertIn("compatibility", text)
         self.assertIn("hfss_sbr_agent/v2", text)
         self.assertIn("test_hfss_sbr*.py", text)
+        self.assertIn("hfss_sbr_release_validate.py", text)
         self.assertIn("PowerShell AST PASS", text)
 
     def test_every_external_url_uses_explicit_official_allowlist(self) -> None:

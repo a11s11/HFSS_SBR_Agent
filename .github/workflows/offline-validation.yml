@@ -82,6 +82,14 @@ jobs:
       - name: "Run selfcheck"
         run: "python -B scripts/hfss_sbr.py selfcheck"
 
+      - name: "Run release-tree and guarded forward validation"
+        shell: "bash"
+        run: |
+          python -B scripts/hfss_sbr_release_validate.py \
+            --root . \
+            --forward-root "${RUNNER_TEMP}/hfss-sbr-forward" \
+            --summary "${RUNNER_TEMP}/hfss-sbr-release-validation.json"
+
       - name: "Run unit tests"
         run: "python -B -m unittest discover -s scripts -p \"test_hfss_sbr*.py\" -v"
 
