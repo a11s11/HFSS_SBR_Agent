@@ -45,7 +45,10 @@ class ReleaseValidationTests(unittest.TestCase):
     def test_archive_layout_excludes_private_and_transient_content(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             install_root = Path(name) / "hfss-sbr-agent"
-            for relative in release_tree_files(ROOT, use_git_index=True):
+            for relative in release_tree_files(
+                ROOT,
+                use_git_index=(ROOT / ".git").exists(),
+            ):
                 target = install_root / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ROOT / relative, target)
