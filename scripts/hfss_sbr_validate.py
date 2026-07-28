@@ -16,6 +16,7 @@ from _common import (
     sha256_file,
 )
 from hfss_sbr_nfd import parse_nfd_from_config
+from hfss_sbr_csv import parse_csv_from_config
 from hfss_sbr_source_contract import configured_scattered_source_contract
 
 DYNAMIC_EXECUTION_PRIMITIVES = {
@@ -687,6 +688,9 @@ def validate(
     config_path: str | Path,
     receipt_paths: list[str] | None = None,
     nfd_paths: list[str] | None = None,
+    nfd_evidence_paths: list[str] | None = None,
+    csv_paths: list[str] | None = None,
+    csv_evidence_paths: list[str] | None = None,
     script_paths: list[str] | None = None,
     script_mode: str = "strict",
 ) -> dict[str, Any]:
@@ -702,7 +706,26 @@ def validate(
         validate_receipt(value, config)
         receipts.append({"path": str(Path(path).resolve()), "sha256": sha256_file(path)})
     result["receipts"] = receipts
-    result["nfd"] = [parse_nfd_from_config(path, config) for path in (nfd_paths or [])]
+    selected_nfd = nfd_paths or []
+    selected_evidence = nfd_evidence_paths or []
+    if len(selected_nfd) != len(selected_evidence):
+        raise ContractError(
+            "each profile-scoped NFD requires one provenance evidence input"
+        )
+    result["nfd"] = [
+        parse_nfd_from_config(path, config, evidence)
+        for path, evidence in zip(selected_nfd, selected_evidence)
+    ]
+    selected_csv = csv_paths or []
+    selected_csv_evidence = csv_evidence_paths or []
+    if len(selected_csv) != len(selected_csv_evidence):
+        raise ContractError(
+            "each historical CSV requires one provenance evidence input"
+        )
+    result["csv"] = [
+        parse_csv_from_config(path, config, evidence)
+        for path, evidence in zip(selected_csv, selected_csv_evidence)
+    ]
     result["scripts"] = [
         validate_script_static(path, mode=script_mode)
         for path in (script_paths or [])

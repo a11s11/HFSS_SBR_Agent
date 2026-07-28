@@ -12,7 +12,7 @@ from _common import ContractError, atomic_json, validate_config
 from hfss_sbr import main as cli_main
 from hfss_sbr_nfd import load_nfd_complex_fields
 from hfss_sbr_postprocess import process_nfd_pair
-from hfss_sbr_selfcheck import sample_config
+from hfss_sbr_selfcheck import nfd_provenance, sample_config
 
 
 def _nfd_with_ez(values: list[complex]) -> str:
@@ -60,6 +60,20 @@ class NfdComplexPostprocessTests(unittest.TestCase):
             _nfd_with_ez(self.background_values),
             encoding="utf-8",
         )
+        self.measured_evidence = (
+            self.receipt_root / "measured-nfd-provenance.json"
+        )
+        self.background_evidence = (
+            self.receipt_root / "background-nfd-provenance.json"
+        )
+        atomic_json(
+            self.measured_evidence,
+            nfd_provenance(self.config, self.measured),
+        )
+        atomic_json(
+            self.background_evidence,
+            nfd_provenance(self.config, self.background),
+        )
 
     def tearDown(self):
         self.temporary.cleanup()
@@ -74,7 +88,11 @@ class NfdComplexPostprocessTests(unittest.TestCase):
         return code, stdout.getvalue(), stderr.getvalue()
 
     def test_loader_returns_validated_coordinates_and_complex_components(self):
-        loaded = load_nfd_complex_fields(self.measured, self.config)
+        loaded = load_nfd_complex_fields(
+            self.measured,
+            self.config,
+            self.measured_evidence,
+        )
         self.assertEqual(
             loaded["schema_version"],
             "hfss_sbr_agent/nfd_complex_fields/v1",
@@ -100,6 +118,8 @@ class NfdComplexPostprocessTests(unittest.TestCase):
             self.measured,
             self.background,
             self.config,
+            measured_provenance=self.measured_evidence,
+            background_provenance=self.background_evidence,
             component="Ez",
             weights=weights,
         )
@@ -118,6 +138,8 @@ class NfdComplexPostprocessTests(unittest.TestCase):
             self.measured,
             self.background,
             self.config,
+            measured_provenance=self.measured_evidence,
+            background_provenance=self.background_evidence,
             component="Ez",
             weights=weights,
             hermitian=False,
@@ -133,6 +155,8 @@ class NfdComplexPostprocessTests(unittest.TestCase):
             self.measured,
             self.background,
             self.config,
+            measured_provenance=self.measured_evidence,
+            background_provenance=self.background_evidence,
             component="Ez",
             combiner=lambda fields, _weights: fields[-1],
         )
@@ -151,10 +175,16 @@ class NfdComplexPostprocessTests(unittest.TestCase):
             )
         identical_copy = self.nfd_root / "measured_copy.nfd"
         identical_copy.write_bytes(self.measured.read_bytes())
+        identical_evidence = nfd_provenance(
+            self.config,
+            identical_copy,
+        )
         result = process_nfd_pair(
             self.measured,
             identical_copy,
             self.config,
+            measured_provenance=self.measured_evidence,
+            background_provenance=identical_evidence,
             component="Ez",
         )
         self.assertTrue(result["identical_content_distinct_paths"])
@@ -167,6 +197,8 @@ class NfdComplexPostprocessTests(unittest.TestCase):
                 self.measured,
                 self.background,
                 self.config,
+                measured_provenance=self.measured_evidence,
+                background_provenance=self.background_evidence,
                 component="En",
             )
         malformed = self.nfd_root / "malformed.nfd"
@@ -179,7 +211,11 @@ class NfdComplexPostprocessTests(unittest.TestCase):
             encoding="utf-8",
         )
         with self.assertRaises(ContractError):
-            load_nfd_complex_fields(malformed, self.config)
+            load_nfd_complex_fields(
+                malformed,
+                self.config,
+                nfd_provenance(self.config, malformed),
+            )
 
     def test_cli_nfd_mode_and_existing_json_mode(self):
         weights = json.dumps([[1, 1], [2, 0], [0, -1]])
@@ -190,8 +226,12 @@ class NfdComplexPostprocessTests(unittest.TestCase):
                 str(self.config_path),
                 "--measured-nfd",
                 str(self.measured),
+                "--measured-nfd-evidence",
+                str(self.measured_evidence),
                 "--background-nfd",
                 str(self.background),
+                "--background-nfd-evidence",
+                str(self.background_evidence),
                 "--component",
                 "Ez",
                 "--weights",

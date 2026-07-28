@@ -32,7 +32,11 @@ from hfss_sbr_build_ironpython import (
     MODEL_FINGERPRINT_VARIABLE,
     model_contract_fingerprint,
 )
-from hfss_sbr_nfd import parse_nfd_from_config
+from hfss_sbr_nfd import (
+    NFD_PROVENANCE_SCHEMA,
+    line_coordinates,
+    parse_nfd_from_config,
+)
 from hfss_sbr_profiles import (
     assert_profile_command,
     profile_binding,
@@ -1018,7 +1022,38 @@ def export_profile_and_nfd(
             raise ContractError(
                 "RadField.ExportRadiationFieldsToFile 调用失败: %s" % exc
             ) from exc
-        nfd_audit = parse_nfd_from_config(nfd_temporary, checked)
+        nfd_provenance = {
+            "schema_version": NFD_PROVENANCE_SCHEMA,
+            "created_utc": utc_now(),
+            "producer": "live_profile_nfd_export",
+            "profile": live_identity["profile"],
+            "content_sha256": sha256_file(nfd_temporary),
+            "solution": {
+                "project_name": checked["model"]["project_name"],
+                "design_name": checked["model"]["design_name"],
+                "analysis_setup": checked["sbr"]["setup_name"],
+                "solution_name": solution_name,
+                "field_type": "ScatteredFields",
+                "variation": requested_variation,
+            },
+            "data": {
+                "frequency_hz": checked["near_field"][
+                    "expected_frequency_hz"
+                ],
+                "rows": checked["near_field"]["points"],
+                "columns": checked["near_field"]["expected_columns"],
+                "coordinates": line_coordinates(
+                    checked["near_field"]["line_start"],
+                    checked["near_field"]["line_stop"],
+                    checked["near_field"]["points"],
+                ),
+            },
+        }
+        nfd_audit = parse_nfd_from_config(
+            nfd_temporary,
+            checked,
+            nfd_provenance,
+        )
 
         _assert_owned_reservation(
             profile_destination, reservations[profile_destination]
@@ -1035,7 +1070,11 @@ def export_profile_and_nfd(
         committed_sha256[nfd_destination] = nfd_audit["sha256"]
         os.replace(str(nfd_temporary), str(nfd_destination))
         nfd_temporary = None
-        committed_nfd = parse_nfd_from_config(nfd_destination, checked)
+        committed_nfd = parse_nfd_from_config(
+            nfd_destination,
+            checked,
+            nfd_provenance,
+        )
         if committed_nfd["sha256"] != nfd_audit["sha256"]:
             raise ContractError("NFD 在原子提交期间发生变化")
 

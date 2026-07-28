@@ -18,6 +18,7 @@ from _common import (
     atomic_json,
     config_binding,
     make_receipt,
+    sha256_file,
     utc_now,
     validate_config,
 )
@@ -25,6 +26,7 @@ from hfss_sbr_attach import attachment_contract
 from hfss_sbr_batch import _nfd_evidence_reference
 from hfss_sbr_dso import transaction_intent
 from hfss_sbr_dso_desktopplugin import execute_dso_action
+from hfss_sbr_csv import parse_csv_from_config
 from hfss_sbr_nfd import parse_nfd_from_config
 from hfss_sbr_selfcheck import nfd_text, sample_config
 from hfss_sbr_validate import validate_receipt
@@ -77,6 +79,104 @@ class ProfileBindingTests(unittest.TestCase):
         self.assertIsNotNone(function, "central profile_binding is missing")
         return function(config, **kwargs)
 
+    def _nfd_provenance(
+        self,
+        config,
+        profile,
+        nfd: Path,
+    ) -> dict:
+        return {
+            "schema_version": "hfss_sbr_agent/nfd_provenance/v2",
+            "created_utc": utc_now(),
+            "producer": "synthetic_profile_fixture",
+            "profile": profile,
+            "content_sha256": sha256_file(nfd),
+            "solution": {
+                "project_name": config["model"]["project_name"],
+                "design_name": config["model"]["design_name"],
+                "analysis_setup": config["sbr"]["setup_name"],
+                "solution_name": (
+                    "%s : Sweep" % config["sbr"]["setup_name"]
+                ),
+                "field_type": "ScatteredFields",
+                "variation": "target_angle=0deg",
+            },
+            "data": {
+                "frequency_hz": 1.0,
+                "rows": 3,
+                "columns": 16,
+                "coordinates": [
+                    [0.0, 0.0, 2.0],
+                    [1.0, 0.0, 2.0],
+                    [2.0, 0.0, 2.0],
+                ],
+            },
+        }
+
+    def _csv_text(self, ez_values: list[complex]) -> str:
+        lines = [
+            (
+                "x_m,y_m,z_m,Ex_real,Ex_imag,Ey_real,Ey_imag,"
+                "Ez_real,Ez_imag,frequency_hz"
+            )
+        ]
+        for x_value, ez_value in zip((0.0, 1.0, 2.0), ez_values):
+            lines.append(
+                ",".join(
+                    "%.12g" % value
+                    for value in (
+                        x_value,
+                        0.0,
+                        2.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        ez_value.real,
+                        ez_value.imag,
+                        1.0,
+                    )
+                )
+            )
+        return "\n".join(lines) + "\n"
+
+    def _csv_provenance(
+        self,
+        config,
+        profile,
+        csv_path: Path,
+    ) -> dict:
+        return {
+            "schema_version": (
+                "hfss_sbr_agent/csv_complex_provenance/v2"
+            ),
+            "created_utc": utc_now(),
+            "producer": "synthetic_historical_csv_fixture",
+            "profile": profile,
+            "content_sha256": sha256_file(csv_path),
+            "solution": {
+                "project_name": config["model"]["project_name"],
+                "design_name": config["model"]["design_name"],
+                "analysis_setup": config["sbr"]["setup_name"],
+                "solution_name": (
+                    "%s : Sweep" % config["sbr"]["setup_name"]
+                ),
+                "field_type": "ScatteredFields",
+                "variation": "target_angle=0deg",
+            },
+            "data": {
+                "frequency_hz": 1.0,
+                "rows": 3,
+                "columns": 10,
+                "coordinates": [
+                    [0.0, 0.0, 2.0],
+                    [1.0, 0.0, 2.0],
+                    [2.0, 0.0, 2.0],
+                ],
+                "components": ["Ex", "Ey", "Ez"],
+            },
+        }
+
     def test_config_backed_receipts_and_nfd_include_frozen_profile_binding(
         self,
     ) -> None:
@@ -99,7 +199,15 @@ class ProfileBindingTests(unittest.TestCase):
         nfd = Path(self.legacy["exports"]["nfd_dir"]) / "historical.nfd"
         nfd.parent.mkdir(parents=True)
         nfd.write_text(nfd_text(), encoding="utf-8")
-        parsed = parse_nfd_from_config(nfd, self.legacy)
+        parsed = parse_nfd_from_config(
+            nfd,
+            self.legacy,
+            self._nfd_provenance(
+                self.legacy,
+                expected,
+                nfd,
+            ),
+        )
         self.assertEqual(parsed["binding"]["profile"], expected)
 
     def test_live_dispatch_reservation_includes_profile_binding(self) -> None:
@@ -192,6 +300,37 @@ class ProfileBindingTests(unittest.TestCase):
         forged["binding"]["profile"] = self._profile_binding(self.legacy)
         with self.assertRaisesRegex(ContractError, "profile|binding"):
             validate_receipt(forged, self.current)
+
+    def test_public_legacy_preflight_versions_are_internally_consistent(
+        self,
+    ) -> None:
+        config_path = self.root / "legacy-preflight-config.json"
+        atomic_json(config_path, self.legacy)
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            result = hfss_sbr.main(
+                ["preflight", "--config", str(config_path)]
+            )
+        self.assertEqual(result, 0)
+        receipt = json.loads(stdout.getvalue())
+        self.assertEqual(receipt["toolchain_version"], "2023.1")
+        self.assertEqual(receipt["host"], "localhost")
+        self.assertEqual(
+            receipt["binding"]["profile"],
+            {
+                "profile_id": "hfss-2023.1-legacy",
+                "configured_product_version": "2023.1",
+                "actual_product_version": None,
+                "host_adapter_id": (
+                    "hfss-2023.1-com-ironpython-historical"
+                ),
+                "frozen_sbr_contract_sha256": (
+                    "3ECD347B410B5BF5C57020BC20EA360B"
+                    "DDFB8C44B37396FD8FA312E52E2FCB08"
+                ),
+                "capability_state": "historical_offline_contract",
+            },
+        )
 
     def test_legacy_surface_is_offline_only_and_lists_required_commands(
         self,
@@ -338,6 +477,560 @@ class ProfileBindingTests(unittest.TestCase):
                 self.current,
                 variation,
             )
+
+    def test_unbound_raw_nfd_is_rejected_in_profile_scoped_parsing(
+        self,
+    ) -> None:
+        nfd = self.root / "unbound.nfd"
+        nfd.write_text(nfd_text(), encoding="utf-8")
+        with self.assertRaisesRegex(ContractError, "provenance"):
+            parse_nfd_from_config(nfd, self.legacy)
+        with self.assertRaisesRegex(ContractError, "provenance"):
+            parse_nfd_from_config(nfd, self.current)
+
+    def test_nfd_v2_provenance_binds_same_bytes_to_exact_profile(
+        self,
+    ) -> None:
+        nfd = self.root / "same-bytes.nfd"
+        nfd.write_text(nfd_text(), encoding="utf-8")
+        legacy_evidence = self.root / "legacy-nfd-provenance.json"
+        current_evidence = self.root / "current-nfd-provenance.json"
+        atomic_json(
+            legacy_evidence,
+            self._nfd_provenance(
+                self.legacy,
+                {
+                    "profile_id": "hfss-2023.1-legacy",
+                    "configured_product_version": "2023.1",
+                    "actual_product_version": None,
+                    "host_adapter_id": (
+                        "hfss-2023.1-com-ironpython-historical"
+                    ),
+                    "frozen_sbr_contract_sha256": (
+                        "3ECD347B410B5BF5C57020BC20EA360B"
+                        "DDFB8C44B37396FD8FA312E52E2FCB08"
+                    ),
+                    "capability_state": "historical_offline_contract",
+                },
+                nfd,
+            ),
+        )
+        atomic_json(
+            current_evidence,
+            self._nfd_provenance(
+                self.current,
+                {
+                    "profile_id": "hfss-2026.1-live",
+                    "configured_product_version": "2026.1",
+                    "actual_product_version": "2026.1",
+                    "host_adapter_id": (
+                        "hfss-2026.1-bundled-cpython-desktopplugin"
+                    ),
+                    "frozen_sbr_contract_sha256": (
+                        "34A78FBBB3CFE97BD8C4E1D372C5872B"
+                        "D36EC1146C464A7185F81B0870726661"
+                    ),
+                    "capability_state": "current_live_contract",
+                },
+                nfd,
+            ),
+        )
+
+        legacy_audit = parse_nfd_from_config(
+            nfd,
+            self.legacy,
+            legacy_evidence,
+        )
+        current_audit = parse_nfd_from_config(
+            nfd,
+            self.current,
+            current_evidence,
+        )
+        self.assertEqual(
+            legacy_audit["schema_version"],
+            "hfss_sbr_agent/nfd_audit/v2",
+        )
+        self.assertEqual(
+            current_audit["schema_version"],
+            "hfss_sbr_agent/nfd_audit/v2",
+        )
+        self.assertEqual(
+            legacy_audit["binding"]["profile"]["profile_id"],
+            "hfss-2023.1-legacy",
+        )
+        self.assertEqual(
+            current_audit["binding"]["profile"]["profile_id"],
+            "hfss-2026.1-live",
+        )
+        with self.assertRaisesRegex(ContractError, "profile binding"):
+            parse_nfd_from_config(
+                nfd,
+                self.current,
+                legacy_evidence,
+            )
+        with self.assertRaisesRegex(ContractError, "profile binding"):
+            parse_nfd_from_config(
+                nfd,
+                self.legacy,
+                current_evidence,
+            )
+
+    def test_nfd_v2_provenance_rejects_tampered_sidecar_contract(
+        self,
+    ) -> None:
+        nfd = self.root / "sidecar-bound.nfd"
+        nfd.write_text(nfd_text(), encoding="utf-8")
+        valid = self._nfd_provenance(
+            self.legacy,
+            {
+                "profile_id": "hfss-2023.1-legacy",
+                "configured_product_version": "2023.1",
+                "actual_product_version": None,
+                "host_adapter_id": (
+                    "hfss-2023.1-com-ironpython-historical"
+                ),
+                "frozen_sbr_contract_sha256": (
+                    "3ECD347B410B5BF5C57020BC20EA360B"
+                    "DDFB8C44B37396FD8FA312E52E2FCB08"
+                ),
+                "capability_state": "historical_offline_contract",
+            },
+            nfd,
+        )
+        cases = {}
+        cases["schema"] = copy.deepcopy(valid)
+        cases["schema"]["schema_version"] = "hfss_sbr_agent/nfd_provenance/v1"
+        cases["stale"] = copy.deepcopy(valid)
+        cases["stale"]["created_utc"] = "2000-01-01T00:00:00Z"
+        cases["producer"] = copy.deepcopy(valid)
+        cases["producer"]["producer"] = ""
+        cases["adapter"] = copy.deepcopy(valid)
+        cases["adapter"]["profile"]["host_adapter_id"] = "wrong-adapter"
+        cases["content"] = copy.deepcopy(valid)
+        cases["content"]["content_sha256"] = "0" * 64
+        cases["solution"] = copy.deepcopy(valid)
+        cases["solution"]["solution"]["solution_name"] += " ScatteredFields"
+        cases["frequency"] = copy.deepcopy(valid)
+        cases["frequency"]["data"]["frequency_hz"] = 2.0
+        cases["rows"] = copy.deepcopy(valid)
+        cases["rows"]["data"]["rows"] = 4
+        cases["columns"] = copy.deepcopy(valid)
+        cases["columns"]["data"]["columns"] = 15
+        cases["coordinates"] = copy.deepcopy(valid)
+        cases["coordinates"]["data"]["coordinates"][1][0] = 1.5
+        cases["unknown"] = copy.deepcopy(valid)
+        cases["unknown"]["unbound"] = True
+
+        evidence_path = self.root / "tampered-nfd-provenance.json"
+        for name, evidence in cases.items():
+            with self.subTest(name=name):
+                atomic_json(evidence_path, evidence)
+                with self.assertRaises(ContractError):
+                    parse_nfd_from_config(
+                        nfd,
+                        self.legacy,
+                        evidence_path,
+                    )
+
+    def test_nfd_v2_provenance_rejects_content_tamper(self) -> None:
+        nfd = self.root / "content-bound.nfd"
+        nfd.write_text(nfd_text(), encoding="utf-8")
+        evidence_path = self.root / "content-nfd-provenance.json"
+        atomic_json(
+            evidence_path,
+            self._nfd_provenance(
+                self.legacy,
+                self._profile_binding(self.legacy),
+                nfd,
+            ),
+        )
+        nfd.write_text(nfd_text() + "\n", encoding="utf-8")
+        with self.assertRaisesRegex(ContractError, "content SHA256"):
+            parse_nfd_from_config(
+                nfd,
+                self.legacy,
+                evidence_path,
+            )
+
+    def test_public_validate_requires_and_accepts_bound_nfd_evidence(
+        self,
+    ) -> None:
+        nfd = self.root / "validate-bound.nfd"
+        nfd.write_text(nfd_text(), encoding="utf-8")
+        evidence_path = self.root / "validate-nfd-provenance.json"
+        atomic_json(
+            evidence_path,
+            self._nfd_provenance(
+                self.legacy,
+                self._profile_binding(self.legacy),
+                nfd,
+            ),
+        )
+        config_path = self.root / "legacy-validate-config.json"
+        atomic_json(config_path, self.legacy)
+
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(
+            stderr
+        ):
+            try:
+                result = hfss_sbr.main(
+                    [
+                        "validate",
+                        "--config",
+                        str(config_path),
+                        "--nfd",
+                        str(nfd),
+                        "--nfd-evidence",
+                        str(evidence_path),
+                    ]
+                )
+            except SystemExit as exc:
+                result = int(exc.code)
+        self.assertEqual((result, stderr.getvalue()), (0, ""))
+        receipt = json.loads(stdout.getvalue())
+        self.assertEqual(
+            receipt["result"]["nfd"][0]["binding"]["profile"]["profile_id"],
+            "hfss-2023.1-legacy",
+        )
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            result = hfss_sbr.main(
+                [
+                    "validate",
+                    "--config",
+                    str(config_path),
+                    "--nfd",
+                    str(nfd),
+                ]
+            )
+        self.assertEqual(result, 2)
+        self.assertIn("provenance", stderr.getvalue())
+
+    def test_public_postprocess_requires_and_accepts_bound_nfd_evidence(
+        self,
+    ) -> None:
+        measured = self.root / "measured-bound.nfd"
+        background = self.root / "background-bound.nfd"
+        measured.write_text(nfd_text(), encoding="utf-8")
+        background.write_text(nfd_text(), encoding="utf-8")
+        measured_evidence = self.root / "measured-nfd-provenance.json"
+        background_evidence = self.root / "background-nfd-provenance.json"
+        for nfd, evidence_path in (
+            (measured, measured_evidence),
+            (background, background_evidence),
+        ):
+            atomic_json(
+                evidence_path,
+                self._nfd_provenance(
+                    self.legacy,
+                    self._profile_binding(self.legacy),
+                    nfd,
+                ),
+            )
+        config_path = self.root / "legacy-postprocess-config.json"
+        atomic_json(config_path, self.legacy)
+        argv = [
+            "postprocess",
+            "--config",
+            str(config_path),
+            "--measured-nfd",
+            str(measured),
+            "--measured-nfd-evidence",
+            str(measured_evidence),
+            "--background-nfd",
+            str(background),
+            "--background-nfd-evidence",
+            str(background_evidence),
+            "--component",
+            "Ez",
+        ]
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(
+            stderr
+        ):
+            try:
+                result = hfss_sbr.main(argv)
+            except SystemExit as exc:
+                result = int(exc.code)
+        self.assertEqual((result, stderr.getvalue()), (0, ""))
+        receipt = json.loads(stdout.getvalue())
+        self.assertEqual(receipt["input_mode"], "validated_nfd_component")
+        self.assertEqual(
+            receipt["measured_nfd"]["binding"]["profile"]["profile_id"],
+            "hfss-2023.1-legacy",
+        )
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            result = hfss_sbr.main(
+                [
+                    "postprocess",
+                    "--config",
+                    str(config_path),
+                    "--measured-nfd",
+                    str(measured),
+                    "--background-nfd",
+                    str(background),
+                    "--component",
+                    "Ez",
+                ]
+            )
+        self.assertEqual(result, 2)
+        self.assertIn("provenance", stderr.getvalue())
+
+    def test_public_validate_accepts_strict_bound_historical_csv(
+        self,
+    ) -> None:
+        csv_path = self.root / "historical-fields.csv"
+        csv_path.write_text(
+            self._csv_text([3 + 4j, 5 + 6j, 7 + 8j]),
+            encoding="utf-8",
+        )
+        evidence_path = self.root / "historical-csv-provenance.json"
+        atomic_json(
+            evidence_path,
+            self._csv_provenance(
+                self.legacy,
+                self._profile_binding(self.legacy),
+                csv_path,
+            ),
+        )
+        config_path = self.root / "legacy-csv-validate-config.json"
+        atomic_json(config_path, self.legacy)
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(
+            stderr
+        ):
+            try:
+                result = hfss_sbr.main(
+                    [
+                        "validate",
+                        "--config",
+                        str(config_path),
+                        "--csv",
+                        str(csv_path),
+                        "--csv-evidence",
+                        str(evidence_path),
+                    ]
+                )
+            except SystemExit as exc:
+                result = int(exc.code)
+        self.assertEqual((result, stderr.getvalue()), (0, ""))
+        receipt = json.loads(stdout.getvalue())
+        audit = receipt["result"]["csv"][0]
+        self.assertEqual(
+            audit["schema_version"],
+            "hfss_sbr_agent/csv_complex_audit/v2",
+        )
+        self.assertEqual(audit["rows"], 3)
+        self.assertEqual(audit["columns"], 10)
+        self.assertEqual(
+            audit["binding"]["profile"]["profile_id"],
+            "hfss-2023.1-legacy",
+        )
+
+    def test_historical_csv_rejects_invalid_cross_profile_and_tamper(
+        self,
+    ) -> None:
+        valid_path = self.root / "strict-historical.csv"
+        valid_path.write_text(
+            self._csv_text([3 + 4j, 5 + 6j, 7 + 8j]),
+            encoding="utf-8",
+        )
+        valid_evidence = self._csv_provenance(
+            self.legacy,
+            self._profile_binding(self.legacy),
+            valid_path,
+        )
+        evidence_path = self.root / "strict-historical-provenance.json"
+        atomic_json(evidence_path, valid_evidence)
+
+        with self.assertRaisesRegex(ContractError, "provenance"):
+            parse_csv_from_config(valid_path, self.legacy)
+        with self.assertRaises(ContractError):
+            parse_csv_from_config(
+                valid_path,
+                self.current,
+                evidence_path,
+            )
+        current_evidence = self._csv_provenance(
+            self.current,
+            self._profile_binding(
+                self.current,
+                actual_product_version="2026.1",
+            ),
+            valid_path,
+        )
+        with self.assertRaises(ContractError):
+            parse_csv_from_config(
+                valid_path,
+                self.legacy,
+                current_evidence,
+            )
+
+        invalid_texts = {
+            "coordinate": self._csv_text(
+                [3 + 4j, 5 + 6j, 7 + 8j]
+            ).replace("1,0,2,", "1.5,0,2,", 1),
+            "frequency": self._csv_text(
+                [3 + 4j, 5 + 6j, 7 + 8j]
+            ).replace(",1\n", ",2\n"),
+            "sample_count": "\n".join(
+                self._csv_text([3 + 4j, 5 + 6j, 7 + 8j])
+                .splitlines()[:-1]
+            )
+            + "\n",
+            "required_nonzero": self._csv_text([0j, 0j, 0j]),
+            "nan": self._csv_text(
+                [3 + 4j, 5 + 6j, 7 + 8j]
+            ).replace(",3,4,1", ",nan,4,1", 1),
+        }
+        for name, text in invalid_texts.items():
+            with self.subTest(name=name):
+                invalid_path = self.root / ("%s.csv" % name)
+                invalid_path.write_text(text, encoding="utf-8")
+                invalid_evidence = self._csv_provenance(
+                    self.legacy,
+                    self._profile_binding(self.legacy),
+                    invalid_path,
+                )
+                with self.assertRaises(ContractError):
+                    parse_csv_from_config(
+                        invalid_path,
+                        self.legacy,
+                        invalid_evidence,
+                    )
+
+        sidecar_cases = {}
+        sidecar_cases["schema"] = copy.deepcopy(valid_evidence)
+        sidecar_cases["schema"]["schema_version"] = (
+            "hfss_sbr_agent/csv_complex_provenance/v1"
+        )
+        sidecar_cases["stale"] = copy.deepcopy(valid_evidence)
+        sidecar_cases["stale"]["created_utc"] = (
+            "2000-01-01T00:00:00Z"
+        )
+        sidecar_cases["content"] = copy.deepcopy(valid_evidence)
+        sidecar_cases["content"]["content_sha256"] = "0" * 64
+        sidecar_cases["solution"] = copy.deepcopy(valid_evidence)
+        sidecar_cases["solution"]["solution"]["field_type"] = "TotalFields"
+        sidecar_cases["data"] = copy.deepcopy(valid_evidence)
+        sidecar_cases["data"]["data"]["components"] = ["Ez", "Ey", "Ex"]
+        sidecar_cases["unknown"] = copy.deepcopy(valid_evidence)
+        sidecar_cases["unknown"]["unbound"] = True
+        for name, tampered_sidecar in sidecar_cases.items():
+            with self.subTest(sidecar=name):
+                with self.assertRaises(ContractError):
+                    parse_csv_from_config(
+                        valid_path,
+                        self.legacy,
+                        tampered_sidecar,
+                    )
+
+        valid_path.write_text(
+            self._csv_text(
+                [3 + 4j, 5 + 6j, 7 + 8j]
+            ).replace("0,0,2,", "0.0,0,2,", 1),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ContractError, "content SHA256"):
+            parse_csv_from_config(
+                valid_path,
+                self.legacy,
+                evidence_path,
+            )
+
+    def test_public_postprocess_accepts_bound_historical_csv_pair(
+        self,
+    ) -> None:
+        measured = self.root / "measured-historical.csv"
+        background = self.root / "background-historical.csv"
+        measured.write_text(
+            self._csv_text([3 + 4j, 5 + 6j, 7 + 8j]),
+            encoding="utf-8",
+        )
+        background.write_text(
+            self._csv_text([1 + 1j, 1 + 2j, 3 + 3j]),
+            encoding="utf-8",
+        )
+        measured_evidence = self.root / "measured-csv-provenance.json"
+        background_evidence = self.root / "background-csv-provenance.json"
+        for csv_path, evidence_path in (
+            (measured, measured_evidence),
+            (background, background_evidence),
+        ):
+            atomic_json(
+                evidence_path,
+                self._csv_provenance(
+                    self.legacy,
+                    self._profile_binding(self.legacy),
+                    csv_path,
+                ),
+            )
+        config_path = self.root / "legacy-csv-postprocess-config.json"
+        atomic_json(config_path, self.legacy)
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(
+            stderr
+        ):
+            try:
+                result = hfss_sbr.main(
+                    [
+                        "postprocess",
+                        "--config",
+                        str(config_path),
+                        "--measured-csv",
+                        str(measured),
+                        "--measured-csv-evidence",
+                        str(measured_evidence),
+                        "--background-csv",
+                        str(background),
+                        "--background-csv-evidence",
+                        str(background_evidence),
+                        "--component",
+                        "Ez",
+                    ]
+                )
+            except SystemExit as exc:
+                result = int(exc.code)
+        self.assertEqual((result, stderr.getvalue()), (0, ""))
+        receipt = json.loads(stdout.getvalue())
+        self.assertEqual(
+            receipt["input_mode"],
+            "validated_historical_csv_component",
+        )
+        self.assertEqual(
+            receipt["background_subtracted"],
+            [[2.0, 3.0], [4.0, 4.0], [4.0, 5.0]],
+        )
+        self.assertEqual(
+            receipt["measured_csv"]["binding"]["profile"]["profile_id"],
+            "hfss-2023.1-legacy",
+        )
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            result = hfss_sbr.main(
+                [
+                    "postprocess",
+                    "--config",
+                    str(config_path),
+                    "--measured-csv",
+                    str(measured),
+                    "--background-csv",
+                    str(background),
+                    "--component",
+                    "Ez",
+                ]
+            )
+        self.assertEqual(result, 2)
+        self.assertIn("provenance", stderr.getvalue())
 
     def test_live_nfd_identity_rejects_cross_profile_before_aedt_calls(
         self,

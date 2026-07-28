@@ -22,7 +22,11 @@ from _common import (
     sha256_bytes,
     sha256_file,
 )
-from hfss_sbr_nfd import parse_nfd_from_config
+from hfss_sbr_nfd import (
+    NFD_PROVENANCE_SCHEMA,
+    line_coordinates,
+    parse_nfd_from_config,
+)
 from hfss_sbr_profiles import validate_profile_binding
 from hfss_sbr_source_contract import configured_scattered_source_contract
 
@@ -864,6 +868,35 @@ def _validate_export_receipt(
         != identity_binding.get("endpoint_port")
     ):
         raise ContractError("live export identity readback mismatch")
+    nfd_provenance = exported_nfd.get("provenance")
+    if not isinstance(nfd_provenance, dict):
+        nfd_provenance = {
+            "schema_version": NFD_PROVENANCE_SCHEMA,
+            "created_utc": receipt["created_utc"],
+            "producer": "live_profile_nfd_export_receipt",
+            "profile": live_identity["profile"],
+            "content_sha256": nfd_hash,
+            "solution": {
+                "project_name": config["model"]["project_name"],
+                "design_name": config["model"]["design_name"],
+                "analysis_setup": config["sbr"]["setup_name"],
+                "solution_name": receipt["solution_name"],
+                "field_type": receipt["field_type"],
+                "variation": variation,
+            },
+            "data": {
+                "frequency_hz": config["near_field"][
+                    "expected_frequency_hz"
+                ],
+                "rows": config["near_field"]["points"],
+                "columns": config["near_field"]["expected_columns"],
+                "coordinates": line_coordinates(
+                    config["near_field"]["line_start"],
+                    config["near_field"]["line_stop"],
+                    config["near_field"]["points"],
+                ),
+            },
+        }
     parent = receipt["parent_live_execution"]
     if not isinstance(parent, dict):
         raise ContractError("live export parent execution reference is invalid")
@@ -900,6 +933,7 @@ def _validate_export_receipt(
             "sha256": profile["sha256"],
             "claim_scope": profile["claim_scope"],
         },
+        "nfd_provenance": nfd_provenance,
     }
 
 
@@ -1021,12 +1055,6 @@ def validate_completion_receipt(
         sweep,
         expected_sha256=profile_sha256,
     )
-    nfd_audit = parse_nfd_from_config(nfd_path, config)
-    if (
-        nfd_audit["sha256"] != nfd_hash
-        or sha256_file(nfd_path) != nfd_hash
-    ):
-        raise ContractError("NFD SHA256 不匹配")
     live_export = _validate_export_receipt(
         export_path,
         config,
@@ -1035,6 +1063,16 @@ def validate_completion_receipt(
         nfd_hash,
         expected_sha256=export_sha256,
     )
+    nfd_audit = parse_nfd_from_config(
+        nfd_path,
+        config,
+        live_export["nfd_provenance"],
+    )
+    if (
+        nfd_audit["sha256"] != nfd_hash
+        or sha256_file(nfd_path) != nfd_hash
+    ):
+        raise ContractError("NFD SHA256 不匹配")
     parent_action = live_export["parent_live_execution"]["action"]
     configured_variations = expected_variations(config)
     sweep_variations = sweep["expected_variations"]

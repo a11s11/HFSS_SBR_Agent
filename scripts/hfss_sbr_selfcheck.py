@@ -9,16 +9,19 @@ from pathlib import Path
 
 from _common import (
     ContractError,
+    PROFILE_2026,
     canonical_json_hash,
     make_receipt,
     parse_utc,
     sha256_file,
+    utc_now,
     validate_config,
 )
 from hfss_sbr_build_ironpython import generate
 from hfss_sbr_dso import FakeDesktop, configure, restore
-from hfss_sbr_nfd import parse_nfd_from_config
+from hfss_sbr_nfd import line_coordinates, parse_nfd_from_config
 from hfss_sbr_postprocess import synthesize
+from hfss_sbr_profiles import profile_binding
 from hfss_sbr_validate import validate_receipt, validate_script_static
 
 
@@ -190,6 +193,52 @@ def sample_config(root: Path) -> dict:
     }
 
 
+def nfd_provenance(config: dict, path: str | Path) -> dict:
+    """Build synthetic, fresh NFD provenance for offline test fixtures."""
+    profile_id = config["toolchain"]["profile_id"]
+    actual_version = (
+        config["toolchain"]["product_version"]
+        if profile_id == PROFILE_2026
+        else None
+    )
+    return {
+        "schema_version": "hfss_sbr_agent/nfd_provenance/v2",
+        "created_utc": utc_now(),
+        "producer": "synthetic_selfcheck_fixture",
+        "profile": profile_binding(
+            config,
+            actual_product_version=actual_version,
+        ),
+        "content_sha256": sha256_file(path),
+        "solution": {
+            "project_name": config["model"]["project_name"],
+            "design_name": config["model"]["design_name"],
+            "analysis_setup": config["sbr"]["setup_name"],
+            "solution_name": (
+                "%s : Sweep" % config["sbr"]["setup_name"]
+            ),
+            "field_type": "ScatteredFields",
+            "variation": "%s=%.12gdeg"
+            % (
+                config["optimetrics"]["variable"],
+                config["optimetrics"]["start_deg"],
+            ),
+        },
+        "data": {
+            "frequency_hz": config["near_field"][
+                "expected_frequency_hz"
+            ],
+            "rows": config["near_field"]["points"],
+            "columns": config["near_field"]["expected_columns"],
+            "coordinates": line_coordinates(
+                config["near_field"]["line_start"],
+                config["near_field"]["line_stop"],
+                config["near_field"]["points"],
+            ),
+        },
+    }
+
+
 def nfd_text(
     *,
     frequency: float = 1.0,
@@ -265,26 +314,60 @@ def run_checks(root: Path) -> None:
 
     good_nfd = root / "good.nfd"
     good_nfd.write_text(nfd_text(), encoding="utf-8")
-    parse_nfd_from_config(good_nfd, config)
+    parse_nfd_from_config(
+        good_nfd,
+        config,
+        nfd_provenance(config, good_nfd),
+    )
     bad_nfd = root / "bad_row.nfd"
     bad_nfd.write_text(nfd_text(bad_columns=True), encoding="utf-8")
-    expect_failure(lambda: parse_nfd_from_config(bad_nfd, config))
+    expect_failure(
+        lambda: parse_nfd_from_config(
+            bad_nfd,
+            config,
+            nfd_provenance(config, bad_nfd),
+        )
+    )
     empty_header = root / "empty_header.nfd"
     empty_header.write_text(
         "\n".join(nfd_text().splitlines()[2:]) + "\n", encoding="utf-8"
     )
-    expect_failure(lambda: parse_nfd_from_config(empty_header, config))
+    expect_failure(
+        lambda: parse_nfd_from_config(
+            empty_header,
+            config,
+            nfd_provenance(config, empty_header),
+        )
+    )
     wrong_frequency = root / "wrong_frequency.nfd"
     wrong_frequency.write_text(nfd_text(frequency=2.0), encoding="utf-8")
-    expect_failure(lambda: parse_nfd_from_config(wrong_frequency, config))
+    expect_failure(
+        lambda: parse_nfd_from_config(
+            wrong_frequency,
+            config,
+            nfd_provenance(config, wrong_frequency),
+        )
+    )
     wrong_coordinate = root / "wrong_coordinate.nfd"
     wrong_coordinate.write_text(
         nfd_text().replace("1 0 2 ", "1.5 0 2 ", 1), encoding="utf-8"
     )
-    expect_failure(lambda: parse_nfd_from_config(wrong_coordinate, config))
+    expect_failure(
+        lambda: parse_nfd_from_config(
+            wrong_coordinate,
+            config,
+            nfd_provenance(config, wrong_coordinate),
+        )
+    )
     zero_nfd = root / "zero.nfd"
     zero_nfd.write_text(nfd_text(zero_ez=True), encoding="utf-8")
-    expect_failure(lambda: parse_nfd_from_config(zero_nfd, config))
+    expect_failure(
+        lambda: parse_nfd_from_config(
+            zero_nfd,
+            config,
+            nfd_provenance(config, zero_nfd),
+        )
+    )
 
     bypass = root / "bypass.py"
     bypass.write_text(
