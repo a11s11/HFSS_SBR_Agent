@@ -31,7 +31,10 @@ class ReleaseValidationTests(unittest.TestCase):
         self.assertEqual(golden, compatibility_matrix())
 
     def test_current_tracked_release_tree_passes(self) -> None:
-        result = validate_release_tree(ROOT, use_git_index=True)
+        result = validate_release_tree(
+            ROOT,
+            use_git_index=(ROOT / ".git").exists(),
+        )
         self.assertEqual(result["status"], "pass")
         self.assertGreater(result["file_count"], 60)
         self.assertEqual(result["compatibility_matrix"], "exact_golden_match")
