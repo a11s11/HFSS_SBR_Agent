@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from urllib.parse import urlparse
@@ -71,6 +72,31 @@ COMMAND_OPTIONS = {
 STRUCTURED_FIELDS = (
     "版本", "现象", "证据", "原因或边界", "修复", "防复发", "验收方法",
 )
+
+
+def public_markdown_paths(root: Path) -> tuple[Path, ...]:
+    return (
+        root / "README.md",
+        root / "SKILL.md",
+        *sorted((root / "references").glob("*.md")),
+    )
+
+
+def external_url_violations(paths: tuple[Path, ...]) -> list[str]:
+    violations = []
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        for url in re.findall(r"https?://[^\s)<>\]]+", text):
+            parsed = urlparse(url)
+            if (
+                parsed.scheme != "https"
+                or parsed.hostname != "ansyshelp.ansys.com"
+                or not parsed.path.startswith("/public/Views/")
+            ):
+                violations.append(f"{path}: {url}")
+        if re.search(r"(?i)(?:file|vscode)://", text):
+            violations.append(f"{path}: local URI")
+    return violations
 
 
 class V2PublicDocumentationTests(unittest.TestCase):
@@ -163,6 +189,8 @@ class V2PublicDocumentationTests(unittest.TestCase):
             "--non-hermitian",
             "三个严格互斥",
             "仅限 `hfss-2023.1-legacy`",
+            "process_nfd_pair(...)",
+            "process_csv_pair(...)",
         )
         validate_contracts = (
             "可重复 `--nfd`",
@@ -219,19 +247,27 @@ class V2PublicDocumentationTests(unittest.TestCase):
                 "references/HFSS2023_1历史兼容与接口经验.md",
                 "## 10. 结构化历史故障条目",
                 "## 11.",
+                6,
+            ),
+            (
+                "references/HFSS2026_1接口与宿主边界.md",
+                "## 9. 2026.1 调试经验与验收",
+                "## 10.",
+                7,
             ),
             (
                 "references/故障模式与回归防护.md",
                 "## 多版本优先故障条目",
                 "## 完整故障矩阵",
+                6,
             ),
         )
         checked = 0
-        for path, start_token, end_token in targets:
+        for path, start_token, end_token, expected_count in targets:
             text = self._read(path)
             section = text.split(start_token, 1)[1].split(end_token, 1)[0]
             blocks = re.split(r"(?m)^### ", section)[1:]
-            self.assertTrue(blocks, path)
+            self.assertEqual(len(blocks), expected_count, path)
             for block in blocks:
                 title = block.splitlines()[0]
                 for field in STRUCTURED_FIELDS:
@@ -241,7 +277,7 @@ class V2PublicDocumentationTests(unittest.TestCase):
                             rf"(?m)^- \*\*{re.escape(field)}\*\*—",
                         )
                 checked += 1
-        self.assertGreaterEqual(checked, 10)
+        self.assertEqual(checked, 19)
 
     def test_example_uses_v2_exact_profile(self) -> None:
         parsed = yaml.safe_load(
@@ -284,31 +320,43 @@ class V2PublicDocumentationTests(unittest.TestCase):
         self.assertIn("PowerShell AST PASS", text)
 
     def test_every_external_url_uses_explicit_official_allowlist(self) -> None:
-        public_docs = "\n".join(
-            self._read(path)
-            for path in (
-                "README.md",
-                "references/HFSS2023_1历史兼容与接口经验.md",
-                "references/HFSS2026_1接口与宿主边界.md",
-                "references/HFSS_SBR自动化建模与调试指南.md",
-                "references/故障模式与回归防护.md",
-            )
-            if (ROOT / path).exists()
+        paths = public_markdown_paths(ROOT)
+        self.assertEqual(
+            paths,
+            (
+                ROOT / "README.md",
+                ROOT / "SKILL.md",
+                *sorted((ROOT / "references").glob("*.md")),
+            ),
         )
-        urls = re.findall(r"https?://[^\s)<>\]]+", public_docs)
-        self.assertTrue(urls)
-        approved_hosts = {
-            # Official public Ansys Help is the only external documentation
-            # authority required by this public skill.
-            "ansyshelp.ansys.com",
-        }
-        for url in urls:
-            parsed = urlparse(url)
-            with self.subTest(url=url):
-                self.assertEqual(parsed.scheme, "https")
-                self.assertIn(parsed.hostname, approved_hosts)
-                self.assertTrue(parsed.path.startswith("/public/Views/"))
-        self.assertNotRegex(public_docs.lower(), r"(?:file|vscode)://")
+        self.assertTrue(any("https://" in path.read_text(encoding="utf-8")
+                            for path in paths))
+        self.assertEqual(external_url_violations(paths), [])
+
+    def test_external_url_allowlist_rejects_synthetic_public_markdown(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            temporary_root = Path(temporary_directory)
+            (temporary_root / "references").mkdir()
+            (temporary_root / "README.md").write_text(
+                "https://ansyshelp.ansys.com/public/Views/ok",
+                encoding="utf-8",
+            )
+            (temporary_root / "SKILL.md").write_text(
+                "https://example.com/not-official",
+                encoding="utf-8",
+            )
+            (temporary_root / "references" / "extra.md").write_text(
+                "file:///private/help.html",
+                encoding="utf-8",
+            )
+            violations = external_url_violations(
+                public_markdown_paths(temporary_root)
+            )
+            self.assertEqual(len(violations), 2)
+            self.assertTrue(any("example.com" in item for item in violations))
+            self.assertTrue(any("local URI" in item for item in violations))
 
 
 if __name__ == "__main__":
