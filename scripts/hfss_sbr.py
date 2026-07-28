@@ -45,9 +45,11 @@ from hfss_sbr_postprocess import (
     synthesize,
 )
 from hfss_sbr_profiles import (
+    assert_profile_command,
     compatibility_matrix,
     load_profile_descriptor,
     load_profile_sbr_contract,
+    profile_binding,
 )
 from hfss_sbr_receipts import make_shareable_artifact, read_json_object
 from hfss_sbr_validate import validate
@@ -60,7 +62,7 @@ def _reserve_live_receipt(
     config_path: str,
     receipt_path: str,
     command: str,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """Atomically reserve the final receipt before any live attachment."""
     config = read_config(config_path)
     max_length = int(config["validation"]["max_path_length"])
@@ -89,6 +91,7 @@ def _reserve_live_receipt(
         "command": command,
         "reservation_token": token,
         "config_semantic_sha256": canonical_json_hash(config),
+        "profile": profile_binding(config),
         "formal_completion_created": False,
     }
     encoded = (
@@ -121,12 +124,16 @@ def _reserve_live_receipt(
         raise
     else:
         os.close(descriptor)
-    return {"path": str(output), "token": token}
+    return {
+        "path": str(output),
+        "token": token,
+        "profile": marker["profile"],
+    }
 
 
 def _assert_live_reservation(
     output: Path,
-    reservation: dict[str, str],
+    reservation: dict[str, Any],
 ) -> None:
     if output != Path(reservation["path"]).resolve():
         raise ContractError("live receipt reservation path mismatch")
@@ -141,6 +148,10 @@ def _assert_live_reservation(
         or marker.get("status") != "reserved_before_live_attachment"
     ):
         raise ContractError("live receipt reservation changed before commit")
+    if marker.get("profile") != reservation["profile"]:
+        raise ContractError(
+            "live receipt reservation profile binding changed before commit"
+        )
 
 
 def _emit(
@@ -150,7 +161,7 @@ def _emit(
     shareable: bool = False,
     config_path: str | None = None,
     local_receipt_root: str | Path | None = None,
-    live_reservation: dict[str, str] | None = None,
+    live_reservation: dict[str, Any] | None = None,
 ) -> int:
     emitted = make_shareable_artifact(result) if shareable else result
     if receipt_path:
@@ -387,7 +398,7 @@ def main(
     compile_probe_runner: Any | None = None,
 ) -> int:
     args = build_parser().parse_args(argv)
-    live_reservation: dict[str, str] | None = None
+    live_reservation: dict[str, Any] | None = None
 
     def emit(
         result: dict[str, Any],
@@ -425,6 +436,13 @@ def main(
                 )
             )
             return 0
+        if getattr(args, "config", None):
+            command_config = read_config(args.config)
+            assert_profile_command(
+                command_config,
+                args.command,
+                execute=bool(getattr(args, "execute", False)),
+            )
         if getattr(args, "execute", False):
             if not getattr(args, "receipt", None):
                 raise ContractError(

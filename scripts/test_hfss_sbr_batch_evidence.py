@@ -31,6 +31,7 @@ from hfss_sbr_build_ironpython import (
     MODEL_FINGERPRINT_VARIABLE,
     model_contract_fingerprint,
 )
+from hfss_sbr_profiles import profile_binding
 
 
 ALLOCATION_SCHEMA = "hfss_sbr_agent/batch_allocation_evidence/v1"
@@ -271,6 +272,7 @@ class OptimetricsEvidenceTests(unittest.TestCase):
                     "model_contract_fingerprint": (
                         model_contract_fingerprint(self.config)
                     ),
+                    "profile": profile_binding(self.config),
                 },
                 "identity_readback": {
                     "transport": "DesktopPlugin",
@@ -278,6 +280,10 @@ class OptimetricsEvidenceTests(unittest.TestCase):
                     "pid": 4321,
                     "endpoint_port": 50051,
                     "desktop_configuration": "All",
+                    "profile": profile_binding(
+                        self.config,
+                        actual_product_version="2026.1.0",
+                    ),
                 },
                 "pre_resume_idle_audit": pre_resume_idle_audit,
                 "solver_calls": solver_calls,
@@ -300,6 +306,10 @@ class OptimetricsEvidenceTests(unittest.TestCase):
             "project_path": self.config["project_path"],
             "project_name": self.config["model"]["project_name"],
             "design_name": self.config["model"]["design_name"],
+            "profile": profile_binding(
+                self.config,
+                actual_product_version="2026.1",
+            ),
         }
         atomic_json(
             live_export,
@@ -348,6 +358,7 @@ class OptimetricsEvidenceTests(unittest.TestCase):
                 "nfd": {
                     "path": str(nfd),
                     "sha256": sha256_file(nfd),
+                    "binding": config_binding(self.config),
                 },
                 "formal_completion_created": False,
             },
@@ -367,6 +378,7 @@ class OptimetricsEvidenceTests(unittest.TestCase):
                 "nfd": {
                     "path": str(nfd),
                     "sha256": sha256_file(nfd),
+                    "binding": config_binding(self.config),
                     "variation": selected,
                     "field_type": "ScatteredFields",
                     "solution_name": "SBRSetup : Sweep",

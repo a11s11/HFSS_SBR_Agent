@@ -665,7 +665,7 @@ def validate_receipt(
         raise ContractError("旧回执或 schema_version 不受支持")
     require_not_future_utc(receipt.get("created_utc"))
     if receipt.get("binding") != config_binding(config):
-        raise ContractError("回执 run/project 绑定不匹配")
+        raise ContractError("receipt profile/run/project binding mismatch")
     if kind is not None and receipt.get("kind") != kind:
         raise ContractError("回执 kind 不匹配")
     return True

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from _common import ContractError, sha256_bytes
+from _common import config_binding
 
 _NUMBER = re.compile(
     r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?",
@@ -190,7 +191,7 @@ def parse_nfd(
 def parse_nfd_from_config(path: str | Path, config: dict[str, Any]) -> dict[str, Any]:
     near = config["near_field"]
     validation = config["validation"]
-    return parse_nfd(
+    audit = parse_nfd(
         path,
         expected_frequency_hz=near["expected_frequency_hz"],
         expected_coordinates=line_coordinates(
@@ -204,6 +205,8 @@ def parse_nfd_from_config(path: str | Path, config: dict[str, Any]) -> dict[str,
         frequency_tolerance_hz=validation["frequency_tolerance_hz"],
         coordinate_tolerance=validation["coordinate_tolerance"],
     )
+    audit["binding"] = config_binding(config)
+    return audit
 
 
 def load_nfd_complex_fields(
@@ -241,6 +244,7 @@ def load_nfd_complex_fields(
         ]
     return {
         "schema_version": "hfss_sbr_agent/nfd_complex_fields/v1",
+        "binding": config_binding(config),
         "path": audit["path"],
         "sha256": audit["sha256"],
         "frequency_hz": frequency,

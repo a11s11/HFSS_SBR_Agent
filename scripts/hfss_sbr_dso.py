@@ -14,6 +14,7 @@ from _common import (
     sha256_file,
     validate_config,
 )
+from hfss_sbr_profiles import assert_profile_command
 
 
 class DesktopAdapter(Protocol):
@@ -151,6 +152,7 @@ def transaction_intent(
 ) -> dict[str, Any]:
     if operation not in ("configure", "restore"):
         raise ContractError("DSO operation 仅允许 configure/restore")
+    assert_profile_command(config, "dso-" + operation, execute=False)
     approved = approved_acf_input(config, operation, acf_path)
     path = approved["path"]
     active_key = (
@@ -205,6 +207,7 @@ def _apply(
     acf_path: str | Path,
     operation: str,
 ) -> dict[str, Any]:
+    assert_profile_command(config, "dso-" + operation, execute=True)
     gate_registry(config, cli_flag)
     approved = approved_acf_input(config, operation, acf_path)
     source = approved["path"]

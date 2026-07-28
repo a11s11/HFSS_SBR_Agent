@@ -31,9 +31,11 @@ GOLDEN_COMPATIBILITY_MATRIX = {
             "host_adapter_id": "hfss-2023.1-com-ironpython-historical",
             "supported_commands": [
                 "audit",
+                "preflight",
                 "build",
-                "postprocess",
+                "dso-audit",
                 "validate",
+                "postprocess",
             ],
             "sbr_contract_sha256": (
                 "3ECD347B410B5BF5C57020BC20EA360B"
@@ -59,8 +61,8 @@ GOLDEN_COMPATIBILITY_MATRIX = {
             },
             "evidence_level": "historical_offline_contract",
             "profile_descriptor_sha256": (
-                "96C07CA1519FE91FF2F0778D8FA062512"
-                "A377A24FC341C285A1F051409F89C85"
+                "52F8DFDF79477D820BB5AFC054DD7828"
+                "7432FAA41F3CD2D0994D1B29408840BC"
             ),
         },
         PROFILE_2026: {

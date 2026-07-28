@@ -677,7 +677,9 @@ def gate_registry(config: dict[str, Any], cli_flag: bool) -> None:
         )
 
 
-def config_binding(config: dict[str, Any]) -> dict[str, str]:
+def config_binding(config: dict[str, Any]) -> dict[str, Any]:
+    from hfss_sbr_profiles import profile_binding
+
     semantic = {
         key: value for key, value in config.items() if key != "safety"
     }
@@ -688,6 +690,7 @@ def config_binding(config: dict[str, Any]) -> dict[str, str]:
             str(Path(config["project_path"]).resolve()).lower().encode("utf-8")
         ),
         "config_semantic_sha256": canonical_json_hash(semantic),
+        "profile": profile_binding(config),
     }
 
 

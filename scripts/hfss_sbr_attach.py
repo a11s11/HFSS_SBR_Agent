@@ -7,12 +7,14 @@ from typing import Any
 
 from _common import (
     ContractError,
+    PROFILE_2026,
     TOOLCHAIN_VERSION,
     make_receipt,
     parse_utc,
     require_fresh_utc,
     sha256_file,
 )
+from hfss_sbr_profiles import profile_binding_for_id
 
 IDENTITY_SCHEMA = "hfss_sbr_agent/desktop_identity_evidence/v1"
 
@@ -26,7 +28,7 @@ def attachment_contract(identity_evidence_path: str | Path) -> dict[str, Any]:
     required = {
         "schema_version", "created_utc", "host", "transport", "version",
         "pid", "port", "user", "session", "creation_time",
-        "desktop_configuration", "source_wrapper",
+        "desktop_configuration", "source_wrapper", "profile",
     }
     if not isinstance(evidence, dict) or set(evidence) != required:
         raise ContractError("identity evidence 结构不完整或含未知字段")
@@ -49,6 +51,23 @@ def attachment_contract(identity_evidence_path: str | Path) -> dict[str, Any]:
     parse_utc(evidence["creation_time"])
     if evidence["source_wrapper"] != "invoke_attached_aedt.ps1":
         raise ContractError("identity evidence 来源包装器无效")
+    profile = evidence["profile"]
+    if not isinstance(profile, dict):
+        raise ContractError("identity evidence profile binding is invalid")
+    actual_product_version = profile.get("actual_product_version")
+    try:
+        expected_profile = profile_binding_for_id(
+            PROFILE_2026,
+            actual_product_version=actual_product_version,
+        )
+    except ContractError as exc:
+        raise ContractError(
+            "identity evidence profile binding does not match 2026.1"
+        ) from exc
+    if profile != expected_profile:
+        raise ContractError(
+            "identity evidence profile binding does not match 2026.1"
+        )
     return make_receipt(
         "attached_pre_identity",
         identity_evidence_path=str(path),
@@ -57,6 +76,7 @@ def attachment_contract(identity_evidence_path: str | Path) -> dict[str, Any]:
         transport=evidence["transport"],
         native_grpc=False,
         version=evidence["version"],
+        profile=profile,
         pid=evidence["pid"],
         port=evidence["port"],
         user=evidence["user"],

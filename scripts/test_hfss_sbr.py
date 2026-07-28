@@ -18,6 +18,7 @@ from _common import (
     validate_config,
 )
 from hfss_sbr_attach import attachment_contract
+from hfss_sbr_profiles import profile_binding
 from hfss_sbr_batch import (
     execution_intent,
     expected_variations,
@@ -727,6 +728,10 @@ class SbrContractTests(unittest.TestCase):
             "creation_time": creation,
             "desktop_configuration": "DesktopPlugin-local",
             "source_wrapper": "invoke_attached_aedt.ps1",
+            "profile": profile_binding(
+                self.config,
+                actual_product_version="2026.1",
+            ),
         }
         evidence_path = self.root / "identity.json"
         atomic_json(evidence_path, evidence)

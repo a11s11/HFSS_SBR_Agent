@@ -120,6 +120,16 @@ $Evidence = [ordered]@{
   creation_time = $CreationUtc
   desktop_configuration = $DesktopConfiguration
   source_wrapper = 'invoke_attached_aedt.ps1'
+  profile = [ordered]@{
+    profile_id = 'hfss-2026.1-live'
+    configured_product_version = '2026.1'
+    actual_product_version = $ProductVersion
+    host_adapter_id = 'hfss-2026.1-bundled-cpython-desktopplugin'
+    frozen_sbr_contract_sha256 = (
+      '34A78FBBB3CFE97BD8C4E1D372C5872BD36EC1146C464A7185F81B0870726661'
+    )
+    capability_state = 'current_live_contract'
+  }
 }
 $Evidence | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $EvidencePath -Encoding ASCII
 $InvokeArgs = @(
@@ -154,6 +164,16 @@ try {
     $Receipt.session -ne $SessionId -or
     $Receipt.creation_time -ne $CreationUtc -or
     $Receipt.desktop_configuration -ne $DesktopConfiguration -or
+    $Receipt.profile.profile_id -ne 'hfss-2026.1-live' -or
+    $Receipt.profile.configured_product_version -ne $ExpectedVersion -or
+    $Receipt.profile.actual_product_version -ne $ProductVersion -or
+    $Receipt.profile.host_adapter_id -ne (
+      'hfss-2026.1-bundled-cpython-desktopplugin'
+    ) -or
+    $Receipt.profile.frozen_sbr_contract_sha256 -ne (
+      '34A78FBBB3CFE97BD8C4E1D372C5872BD36EC1146C464A7185F81B0870726661'
+    ) -or
+    $Receipt.profile.capability_state -ne 'current_live_contract' -or
     $Receipt.lifecycle_semantics -ne 'release_only' -or
     $Receipt.wrapper_asserted_identity -ne $true -or
     $Receipt.identity_evidence_contract_verified -ne $true -or

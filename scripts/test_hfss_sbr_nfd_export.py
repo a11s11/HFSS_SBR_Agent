@@ -24,6 +24,7 @@ from hfss_sbr_build_ironpython import (
 )
 import hfss_sbr_nfd_export as nfd_export_module
 from hfss_sbr_nfd_export import export_profile_and_nfd
+from hfss_sbr_profiles import profile_binding
 from hfss_sbr_selfcheck import nfd_text, sample_config
 
 
@@ -224,6 +225,7 @@ class LiveNfdExportTests(unittest.TestCase):
             "config_semantic_sha256": config_binding(self.config)[
                 "config_semantic_sha256"
             ],
+            "profile": profile_binding(self.config),
             "payload_sha256": canonical_json_hash(self.source_payload),
             "payload": self.source_payload,
         }
@@ -240,6 +242,10 @@ class LiveNfdExportTests(unittest.TestCase):
             ),
             "project_name": self.config["model"]["project_name"],
             "design_name": self.config["model"]["design_name"],
+            "profile": profile_binding(
+                self.config,
+                actual_product_version="2026.1",
+            ),
         }
         self.parent_live_execution = (
             Path(self.config["exports"]["receipt_dir"])
@@ -299,6 +305,7 @@ class LiveNfdExportTests(unittest.TestCase):
                     "model_contract_fingerprint": (
                         model_contract_fingerprint(self.config)
                     ),
+                    "profile": profile_binding(self.config),
                 },
                 "identity_readback": {
                     "host": "localhost",
@@ -308,6 +315,10 @@ class LiveNfdExportTests(unittest.TestCase):
                     "endpoint_port": 50051,
                     "endpoint_verified_by_connect": True,
                     "desktop_configuration": "All",
+                    "profile": profile_binding(
+                        self.config,
+                        actual_product_version="2026.1.0",
+                    ),
                 },
                 "pre_resume_idle_audit": None,
                 "solver_calls": [
@@ -666,10 +677,27 @@ class LiveNfdExportTests(unittest.TestCase):
         wrong_binding = dict(self.source_contract)
         wrong_binding["config_semantic_sha256"] = "0" * 64
         cases.append(wrong_binding)
+        wrong_profile = dict(self.source_contract)
+        wrong_profile["profile"] = profile_binding(
+            validate_config(
+                {
+                    **sample_config(self.root / "legacy"),
+                    "toolchain": {
+                        "profile_id": "hfss-2023.1-legacy",
+                        "product_version": "2023.1",
+                        "host": "localhost",
+                    },
+                }
+            )
+        )
+        cases.append(wrong_profile)
         for index, source_contract in enumerate(cases):
             with self.subTest(index=index):
                 design = FakeDesign()
-                with self.assertRaisesRegex(ContractError, "source"):
+                with self.assertRaisesRegex(
+                    ContractError,
+                    "source|profile binding",
+                ):
                     export_profile_and_nfd(
                         self._connection(design),
                         self.config,

@@ -33,6 +33,11 @@ from hfss_sbr_build_ironpython import (
     model_contract_fingerprint,
 )
 from hfss_sbr_nfd import parse_nfd_from_config
+from hfss_sbr_profiles import (
+    assert_profile_command,
+    profile_binding,
+    validate_profile_binding,
+)
 from hfss_sbr_source_contract import configured_scattered_source_contract
 
 EXPORT_SCHEMA = "hfss_sbr_agent/live_profile_nfd_export/v1"
@@ -86,6 +91,7 @@ def _reservation_bytes(
         "config_semantic_sha256": config_binding(config)[
             "config_semantic_sha256"
         ],
+        "profile": profile_binding(config),
     }
     return (
         json.dumps(marker, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
@@ -299,6 +305,7 @@ def _validate_source_contract(
     required = {
         "schema_version",
         "config_semantic_sha256",
+        "profile",
         "payload_sha256",
         "payload",
     }
@@ -309,6 +316,11 @@ def _validate_source_contract(
     semantic_hash = config_binding(config)["config_semantic_sha256"]
     if value["config_semantic_sha256"] != semantic_hash:
         raise ContractError("source_contract 与配置语义哈希不匹配")
+    validate_profile_binding(
+        value["profile"],
+        config,
+        require_actual=False,
+    )
     payload = value["payload"]
     if (
         not isinstance(payload, list)
@@ -383,9 +395,11 @@ def _validate_identity_binding(
         "project_path",
         "project_name",
         "design_name",
+        "profile",
     }
     if set(value) != required:
         raise ContractError("identity_binding 字段不完整或含未知字段")
+    validate_profile_binding(value["profile"], config, require_actual=True)
     if (
         value["schema_version"] != LIVE_IDENTITY_SCHEMA
         or value["host"] != "localhost"
@@ -521,6 +535,10 @@ def _live_design_from_connection(
         "optimetrics_setup": config["optimetrics"]["setup_name"],
         "model_fingerprint_variable": MODEL_FINGERPRINT_VARIABLE,
         "model_contract_fingerprint": live_model_fingerprint,
+        "profile": profile_binding(
+            config,
+            actual_product_version=version,
+        ),
     }
 
 
@@ -654,6 +672,7 @@ def _validate_parent_live_execution(
         "expected_variations",
         "model_fingerprint_variable",
         "model_contract_fingerprint",
+        "profile",
     }
     expected_project_path = Path(config["project_path"]).resolve()
     expected_project_digest = sha256_bytes(
@@ -677,10 +696,17 @@ def _validate_parent_live_execution(
         != MODEL_FINGERPRINT_VARIABLE
         or str(binding.get("model_contract_fingerprint", "")).upper()
         != model_contract_fingerprint(config).upper()
+        or binding.get("profile") != profile_binding(config)
         or requested_variation not in binding.get("expected_variations", [])
     ):
         raise ContractError("parent live execution model binding mismatch")
     readback = receipt["identity_readback"]
+    if isinstance(readback, Mapping):
+        validate_profile_binding(
+            readback.get("profile"),
+            config,
+            require_actual=True,
+        )
     if (
         not isinstance(readback, Mapping)
         or readback.get("transport") != "DesktopPlugin"
@@ -862,6 +888,7 @@ def export_profile_and_nfd(
     this core never infers or rewrites excitations through unverified getters.
     """
     checked = validate_config(config)
+    assert_profile_command(checked, "run", execute=True)
     identity_audit = _validate_identity_binding(identity_binding, checked)
     if profile_auditor is None or not callable(profile_auditor):
         raise ContractError(

@@ -10,6 +10,7 @@ from pathlib import Path
 from _common import ContractError, atomic_json, parse_utc, validate_config
 from hfss_sbr_attach import attachment_contract
 from hfss_sbr_diagnostics import decode_typeperf_output, snapshot_directory
+from hfss_sbr_profiles import profile_binding_for_id
 from hfss_sbr_selfcheck import sample_config
 
 
@@ -41,6 +42,10 @@ class PlatformEdgeTests(unittest.TestCase):
             "creation_time": timestamp,
             "desktop_configuration": "DesktopPlugin-local",
             "source_wrapper": "invoke_attached_aedt.ps1",
+            "profile": profile_binding_for_id(
+                "hfss-2026.1-live",
+                actual_product_version="2026.1",
+            ),
         }
 
     def test_identity_version_pid_port_and_session_drift_is_rejected(self):

@@ -22,6 +22,7 @@ from hfss_sbr_dso_desktopplugin import (
 )
 from hfss_sbr_live_runner import LiveExecutionError
 from hfss_sbr_selfcheck import sample_config
+from hfss_sbr_profiles import profile_binding
 
 
 class FakeDesktop:
@@ -147,6 +148,10 @@ class DesktopPluginDsoTransactionTests(unittest.TestCase):
             "creation_time": "2026-01-01T00:00:00Z",
             "desktop_configuration": "All",
             "source_wrapper": "invoke_attached_aedt.ps1",
+            "profile": profile_binding(
+                self.config,
+                actual_product_version="2026.1",
+            ),
         }
         evidence.update(changes)
         atomic_json(self.identity, evidence)

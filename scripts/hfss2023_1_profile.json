@@ -6,9 +6,11 @@
   "host_adapter_id": "hfss-2023.1-com-ironpython-historical",
   "supported_commands": [
     "audit",
+    "preflight",
     "build",
-    "postprocess",
-    "validate"
+    "dso-audit",
+    "validate",
+    "postprocess"
   ],
   "sbr_contract_sha256": "3ECD347B410B5BF5C57020BC20EA360BDDFB8C44B37396FD8FA312E52E2FCB08",
   "source_adapter_capabilities": {
