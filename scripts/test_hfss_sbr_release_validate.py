@@ -42,13 +42,10 @@ class ReleaseValidationTests(unittest.TestCase):
     def test_archive_layout_excludes_private_and_transient_content(self) -> None:
         with tempfile.TemporaryDirectory() as name:
             install_root = Path(name) / "hfss-sbr-agent"
-            shutil.copytree(
-                ROOT,
-                install_root,
-                ignore=shutil.ignore_patterns(
-                    ".git", ".worktrees", ".superpowers", "__pycache__"
-                ),
-            )
+            for relative in release_tree_files(ROOT, use_git_index=True):
+                target = install_root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / relative, target)
             files = release_tree_files(install_root, use_git_index=False)
             self.assertNotIn(".git/config", files)
             result = validate_release_tree(
