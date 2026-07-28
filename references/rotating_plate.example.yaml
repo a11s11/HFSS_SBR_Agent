@@ -5,13 +5,14 @@
 # preflight.  Target and rollback ACF paths and SHA-256 values must differ.
 # Schema parsing can pass; preflight/build/validate fail closed until replacement.
 
-schema_version: "hfss_sbr_agent/v1"
+schema: "hfss_sbr_agent/v2"
 workspace: "C:/hfss-sbr-workspace"
 run_root: "C:/hfss-sbr-workspace/runs/example-001"
 project_path: "C:/hfss-sbr-workspace/runs/example-001/PublicSbrExample.aedt"
 
 toolchain:
-  version: "2026.1"
+  profile_id: "hfss-2026.1-live"
+  product_version: "2026.1"
   host: "localhost"
 
 model:

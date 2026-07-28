@@ -4,12 +4,16 @@ on:
   push:
   pull_request:
 
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
 permissions:
   contents: "read"
 
 jobs:
   offline:
-    name: "Offline checks (${{ matrix.os }})"
+    name: "Offline checks (${{ matrix.os }}, Python ${{ matrix.python-version }})"
     runs-on: "${{ matrix.os }}"
     strategy:
       fail-fast: false
@@ -17,6 +21,9 @@ jobs:
         os:
           - "windows-latest"
           - "ubuntu-latest"
+        python-version:
+          - "3.10"
+          - "3.11"
 
     steps:
       - name: "Check out source"
@@ -25,7 +32,7 @@ jobs:
       - name: "Set up Python"
         uses: "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065" # v5
         with:
-          python-version: "3.11"
+          python-version: "${{ matrix.python-version }}"
 
       - name: "Install offline validation dependencies"
         run: "python -m pip install --disable-pip-version-check -r requirements.txt"
@@ -57,11 +64,12 @@ jobs:
 
           agent = yaml.safe_load((root / "agents" / "openai.yaml").read_text(encoding="utf-8"))
           expected_interface = {
-              "display_name": "HFSS SBR+ 自动化",
-              "short_description": "HFSS 2026.1 SBR+ 的安全建模、扫参、验证与调试",
+              "display_name": "HFSS SBR+ 多版本自动化",
+              "short_description": "HFSS 2023.1 历史兼容与 2026.1 实时建模、验证、调试",
               "default_prompt": (
-                  "Use $hfss-sbr-agent to audit or prepare an HFSS 2026.1 SBR+ "
-                  "workflow without solving until I explicitly authorize it."
+                  "Use $hfss-sbr-agent to select an exact HFSS 2023.1 legacy or "
+                  "2026.1 live profile, audit it offline first, and do not solve "
+                  "or change DSO until I explicitly authorize it."
               ),
           }
           if agent.get("interface") != expected_interface:
@@ -76,6 +84,30 @@ jobs:
 
       - name: "Run unit tests"
         run: "python -B -m unittest discover -s scripts -p \"test_hfss_sbr*.py\" -v"
+
+      - name: "Exercise v2 compatibility interface"
+        shell: "bash"
+        run: |
+          python -B scripts/hfss_sbr.py compatibility > compatibility.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          value = json.loads(Path("compatibility.json").read_text(encoding="utf-8"))
+          if value.get("schema") != "hfss_sbr_agent/compatibility/v2":
+              raise SystemExit("compatibility schema mismatch")
+          expected = {
+              "hfss-2023.1-legacy": "2023.1",
+              "hfss-2026.1-live": "2026.1",
+          }
+          actual = {
+              key: item.get("product_version")
+              for key, item in value.get("profiles", {}).items()
+          }
+          if actual != expected:
+              raise SystemExit(f"exact profile matrix mismatch: {actual!r}")
+          print("compatibility PASS")
+          PY
 
       - name: "Parse example YAML and scan public files"
         shell: "bash"
@@ -96,8 +128,14 @@ jobs:
           }
           example = root / "references" / "rotating_plate.example.yaml"
           parsed = yaml.safe_load(example.read_text(encoding="utf-8"))
-          if parsed.get("schema_version") != "hfss_sbr_agent/v1":
+          if parsed.get("schema") != "hfss_sbr_agent/v2":
               raise SystemExit("example schema mismatch")
+          if parsed.get("toolchain") != {
+              "profile_id": "hfss-2026.1-live",
+              "product_version": "2026.1",
+              "host": "localhost",
+          }:
+              raise SystemExit("example exact profile mismatch")
 
           tracked = subprocess.check_output(
               ["git", "ls-files", "-z"]
@@ -246,6 +284,38 @@ jobs:
               if path.suffix.lower() in {".md", ".yaml", ".yml"} and real_digest.search(text):
                   raise SystemExit(f"non-placeholder digest in public documentation: {path}")
           print("yaml/privacy scan PASS")
+          PY
+
+      - name: "Check Markdown links and exact public version claims"
+        shell: "bash"
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path(".")
+          docs = [root / "README.md", root / "SKILL.md"]
+          docs.extend(sorted((root / "references").glob("*.md")))
+          link_pattern = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+          for path in docs:
+              text = path.read_text(encoding="utf-8")
+              for target in link_pattern.findall(text):
+                  if target.startswith(("http://", "https://", "#")):
+                      continue
+                  clean = target.split("#", 1)[0]
+                  if clean and not (path.parent / clean).resolve().exists():
+                      raise SystemExit(f"broken internal link: {path}: {target}")
+          combined = "\n".join(path.read_text(encoding="utf-8") for path in docs)
+          required = (
+              "hfss-2023.1-legacy",
+              "hfss-2026.1-live",
+              "hfss_sbr_agent/v2",
+              "当前环境未重新认证",
+          )
+          for token in required:
+              if token not in combined:
+                  raise SystemExit(f"missing public v2 boundary: {token}")
+          print("markdown/content PASS")
           PY
 
       - name: "Parse PowerShell AST"
