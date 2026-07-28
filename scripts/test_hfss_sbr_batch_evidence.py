@@ -1,7 +1,9 @@
 """Regression tests for strict Optimetrics batch evidence contracts."""
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+import io
 import json
 import os
 import tempfile
@@ -9,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import hfss_sbr
 from _common import (
     ContractError,
     atomic_json,
@@ -437,6 +440,62 @@ class OptimetricsEvidenceTests(unittest.TestCase):
             [self.variations[0]],
         )
         self.assertEqual(checkpoint["missing_variations"], self.variations[1:])
+
+    def test_old_completion_remains_valid_for_checkpoint_status_and_resume(
+        self,
+    ) -> None:
+        old = dt.datetime(2000, 1, 1, tzinfo=dt.timezone.utc)
+        self.t0 = old
+        self.t1 = old + dt.timedelta(seconds=10)
+        self.created = old + dt.timedelta(seconds=20)
+        receipt_path, checkpoint_path = self._write_bundle()
+
+        completion = json.loads(receipt_path.read_text(encoding="utf-8"))
+        completion["created_utc"] = _utc(
+            old + dt.timedelta(seconds=30)
+        )
+        atomic_json(receipt_path, completion)
+        checkpoint = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+        checkpoint["created_utc"] = _utc(
+            old + dt.timedelta(seconds=40)
+        )
+        checkpoint["receipt_paths"][0]["sha256"] = sha256_file(
+            receipt_path
+        )
+        atomic_json(checkpoint_path, checkpoint)
+
+        audit = validate_completion_receipt(receipt_path, self.config)
+        self.assertEqual(
+            audit["live_export"]["nfd_provenance"]["created_utc"],
+            _utc(self.created),
+        )
+        reconciled = reconcile_checkpoint(checkpoint_path, self.config)
+        self.assertEqual(
+            reconciled["result_present_variations"],
+            [self.variations[0]],
+        )
+
+        config_path = self.root / "old-completion-config.json"
+        atomic_json(config_path, self.config)
+        for command in ("status", "resume"):
+            with self.subTest(command=command):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    exit_code = hfss_sbr.main(
+                        [
+                            command,
+                            "--config",
+                            str(config_path),
+                            "--checkpoint",
+                            str(checkpoint_path),
+                        ]
+                    )
+                self.assertEqual(exit_code, 0)
+                result = json.loads(output.getvalue())
+                self.assertEqual(
+                    result["result_present_variations"],
+                    [self.variations[0]],
+                )
 
     def test_completion_producer_validates_then_creates_without_overwrite(self):
         existing, _ = self._write_bundle()

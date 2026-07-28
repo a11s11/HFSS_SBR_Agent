@@ -14,7 +14,7 @@ from _common import (
     PROFILE_2026,
     config_binding,
     optimetrics_step_count,
-    require_fresh_utc,
+    require_not_future_utc,
     sha256_bytes,
 )
 from hfss_sbr_profiles import validate_profile_binding
@@ -289,10 +289,7 @@ def _validate_nfd_provenance(
         )
     if evidence["schema_version"] != NFD_PROVENANCE_SCHEMA:
         raise ContractError("NFD provenance schema mismatch")
-    require_fresh_utc(
-        evidence["created_utc"],
-        int(config["validation"]["receipt_max_age_seconds"]),
-    )
+    require_not_future_utc(evidence["created_utc"])
     if (
         not isinstance(evidence["producer"], str)
         or not evidence["producer"].strip()

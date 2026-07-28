@@ -223,6 +223,12 @@ class LiveRunnerTests(unittest.TestCase):
             "error": "",
         }
 
+    def test_live_request_authorization_remains_freshness_bound(self):
+        request = self.request("build")
+        request["created_utc"] = "2000-01-01T00:00:00Z"
+        with self.assertRaises(ContractError):
+            validate_live_request(request)
+
     def test_build_exact_sequence_and_release(self):
         calls = []
         receipt = execute_live_request(

@@ -19,7 +19,7 @@ from _common import (
     PROFILE_2023,
     config_binding,
     optimetrics_step_count,
-    require_fresh_utc,
+    require_not_future_utc,
     sha256_bytes,
 )
 from hfss_sbr_nfd import line_coordinates
@@ -179,10 +179,7 @@ def _validate_csv_provenance(
         )
     if evidence["schema_version"] != CSV_PROVENANCE_SCHEMA:
         raise ContractError("historical CSV provenance schema mismatch")
-    require_fresh_utc(
-        evidence["created_utc"],
-        int(config["validation"]["receipt_max_age_seconds"]),
-    )
+    require_not_future_utc(evidence["created_utc"])
     if (
         not isinstance(evidence["producer"], str)
         or not evidence["producer"].strip()

@@ -177,6 +177,87 @@ class ProfileBindingTests(unittest.TestCase):
             },
         }
 
+    def test_old_persistent_nfd_and_csv_provenance_remains_valid(
+        self,
+    ) -> None:
+        profile = self._profile_binding(self.legacy)
+        nfd = self.root / "old-bound.nfd"
+        csv_path = self.root / "old-bound.csv"
+        nfd.write_text(nfd_text(), encoding="utf-8")
+        csv_path.write_text(
+            self._csv_text([3 + 4j, 5 + 6j, 7 + 8j]),
+            encoding="utf-8",
+        )
+        nfd_evidence = self._nfd_provenance(
+            self.legacy,
+            profile,
+            nfd,
+        )
+        csv_evidence = self._csv_provenance(
+            self.legacy,
+            profile,
+            csv_path,
+        )
+        nfd_evidence["created_utc"] = "2000-01-01T00:00:00Z"
+        csv_evidence["created_utc"] = "2000-01-01T00:00:00Z"
+
+        nfd_audit = parse_nfd_from_config(
+            nfd,
+            self.legacy,
+            nfd_evidence,
+        )
+        csv_audit = parse_csv_from_config(
+            csv_path,
+            self.legacy,
+            csv_evidence,
+        )
+
+        self.assertEqual(nfd_audit["binding"]["profile"], profile)
+        self.assertEqual(csv_audit["binding"]["profile"], profile)
+
+    def test_persistent_provenance_rejects_future_and_malformed_time(
+        self,
+    ) -> None:
+        profile = self._profile_binding(self.legacy)
+        nfd = self.root / "timestamp-bound.nfd"
+        csv_path = self.root / "timestamp-bound.csv"
+        nfd.write_text(nfd_text(), encoding="utf-8")
+        csv_path.write_text(
+            self._csv_text([3 + 4j, 5 + 6j, 7 + 8j]),
+            encoding="utf-8",
+        )
+
+        for name, timestamp in (
+            ("future", "2999-01-01T00:00:00Z"),
+            ("malformed", "not-a-time"),
+        ):
+            with self.subTest(kind="nfd", timestamp=name):
+                evidence = self._nfd_provenance(
+                    self.legacy,
+                    profile,
+                    nfd,
+                )
+                evidence["created_utc"] = timestamp
+                with self.assertRaises(ContractError):
+                    parse_nfd_from_config(
+                        nfd,
+                        self.legacy,
+                        evidence,
+                    )
+            with self.subTest(kind="csv", timestamp=name):
+                evidence = self._csv_provenance(
+                    self.legacy,
+                    profile,
+                    csv_path,
+                )
+                evidence["created_utc"] = timestamp
+                with self.assertRaises(ContractError):
+                    parse_csv_from_config(
+                        csv_path,
+                        self.legacy,
+                        evidence,
+                    )
+
     def test_config_backed_receipts_and_nfd_include_frozen_profile_binding(
         self,
     ) -> None:
@@ -424,6 +505,13 @@ class ProfileBindingTests(unittest.TestCase):
         receipt = attachment_contract(identity_path)
         self.assertEqual(receipt["profile"], actual_profile)
 
+        expired = copy.deepcopy(identity)
+        expired["created_utc"] = "2000-01-01T00:00:00Z"
+        expired_path = receipt_root / "expired-identity.json"
+        atomic_json(expired_path, expired)
+        with self.assertRaises(ContractError):
+            attachment_contract(expired_path)
+
         live_identity = hfss_sbr_live_runner._desktop_identity(
             _IdentityDesktop(),
             50123,
@@ -600,8 +688,6 @@ class ProfileBindingTests(unittest.TestCase):
         cases = {}
         cases["schema"] = copy.deepcopy(valid)
         cases["schema"]["schema_version"] = "hfss_sbr_agent/nfd_provenance/v1"
-        cases["stale"] = copy.deepcopy(valid)
-        cases["stale"]["created_utc"] = "2000-01-01T00:00:00Z"
         cases["producer"] = copy.deepcopy(valid)
         cases["producer"]["producer"] = ""
         cases["adapter"] = copy.deepcopy(valid)
@@ -910,10 +996,6 @@ class ProfileBindingTests(unittest.TestCase):
         sidecar_cases["schema"] = copy.deepcopy(valid_evidence)
         sidecar_cases["schema"]["schema_version"] = (
             "hfss_sbr_agent/csv_complex_provenance/v1"
-        )
-        sidecar_cases["stale"] = copy.deepcopy(valid_evidence)
-        sidecar_cases["stale"]["created_utc"] = (
-            "2000-01-01T00:00:00Z"
         )
         sidecar_cases["content"] = copy.deepcopy(valid_evidence)
         sidecar_cases["content"]["content_sha256"] = "0" * 64
