@@ -176,9 +176,15 @@ def validate_script_static(path: str | Path, mode: str = "strict") -> dict[str, 
     source_path = Path(path)
     try:
         source = source_path.read_text(encoding="utf-8-sig")
-        tree = ast.parse(source, filename=str(source_path))
-    except (OSError, UnicodeError, SyntaxError) as exc:
+    except (OSError, UnicodeError) as exc:
         raise ContractError("脚本无法静态解析: %s" % exc) from exc
+    try:
+        tree = ast.parse(source, filename=str(source_path))
+    except SyntaxError as exc:
+        raise ContractError(
+            "脚本不满足保守 IronPython 2.7 语法子集: 主机解析失败: %s"
+            % exc
+        ) from exc
     if mode not in ("strict", "model_payload"):
         raise ContractError("静态验证 mode 仅允许 strict/model_payload")
     ironpython_violations = _ironpython27_subset_violations(tree)

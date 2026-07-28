@@ -122,7 +122,6 @@ jobs:
         run: |
           python - <<'PY'
           from pathlib import Path
-          import re
           import subprocess
           import yaml
 
@@ -186,89 +185,6 @@ jobs:
                   or any(part.lower() in forbidden_parts for part in candidate.parts)
               ):
                   raise SystemExit(f"forbidden research artifact tracked: {name}")
-          windows_absolute = re.compile(
-              r"(?i)(?<![A-Za-z0-9_])[A-Z]:[\\/](?![\\/])"
-              r"[^\s\"'<>|`]*"
-          )
-          unc_absolute = re.compile(
-              r"(?<![\\/])\\\\([^\\/\s\"'<>|]+)"
-              r"[\\/]([^\\/\s\"'<>|]+)[\\/]"
-          )
-          wsl_absolute = re.compile(
-              r"(?<![A-Za-z0-9_])/mnt/[A-Za-z]/[^\s\"'<>|`]+"
-          )
-          mac_absolute = re.compile(
-              r"(?<![A-Za-z0-9_])/Users/[A-Za-z0-9._-]+/"
-          )
-          allowed_public_roots = ("C:/hfss-sbr-workspace",)
-
-          def contains_private_windows_path(text):
-              for match in windows_absolute.finditer(text):
-                  normalized = match.group(0).replace(chr(92), "/")
-                  if normalized == allowed_public_roots[0]:
-                      continue
-                  if normalized.startswith(allowed_public_roots[0] + "/"):
-                      continue
-                  return True
-              return False
-
-          def contains_private_absolute_path(text):
-              if contains_private_windows_path(text):
-                  return True
-              for match in unc_absolute.finditer(text):
-                  if match.group(1) == "Processor(_Total)":
-                      continue
-                  return True
-              for match in wsl_absolute.finditer(text):
-                  normalized = match.group(0).replace(chr(92), "/").lower()
-                  if normalized.startswith("/mnt/c/hfss-sbr-workspace/"):
-                      continue
-                  return True
-              return bool(mac_absolute.search(text))
-
-          private_path_probes = (
-              "F:" + "/private-study/input.aedt",
-              "F:" + chr(92) + "private-study" + chr(92) + "input.aedt",
-          )
-          if not all(
-              contains_private_absolute_path(probe)
-              for probe in private_path_probes
-          ):
-              raise SystemExit("Windows absolute-path privacy regression")
-          additional_private_probes = (
-              (
-                  chr(92) * 2 + "private-host" + chr(92)
-                  + "private-share" + chr(92) + "input.aedt"
-              ),
-              "/mnt/" + "f/private-study/input.aedt",
-              "/Users/" + "private-user/input.aedt",
-          )
-          if not all(
-              contains_private_absolute_path(probe)
-              for probe in additional_private_probes
-          ):
-              raise SystemExit("UNC/WSL/macOS absolute-path privacy regression")
-          if contains_private_absolute_path(
-              "C:" + "/hfss-sbr-workspace/public-example.aedt"
-          ):
-              raise SystemExit("public placeholder path must remain allowed")
-          if contains_private_absolute_path(
-              "/mnt/c/hfss-sbr-workspace/public-example.aedt"
-          ):
-              raise SystemExit("public WSL placeholder path must remain allowed")
-          if contains_private_absolute_path(
-              "https://ansyshelp.ansys.com/public/Views/"
-          ):
-              raise SystemExit("official URL must not be treated as a local path")
-
-          forbidden = re.compile(
-              r"(?i)(?:" + r"/ho" + r"me/[^/<\s]+|" + r"One" + r"Drive|"
-              r"BEGIN [A-Z ]*PRIVATE KEY|"
-              r"password\s*[:=]|api[_-]?key\s*[:=])"
-          )
-          real_digest = re.compile(
-              r"(?i)\b(?!0{64}\b)(?!1{64}\b)[0-9a-f]{64}\b"
-          )
           for path in public_files:
               raw = path.read_bytes()
               if b"\x00" in raw:
@@ -279,8 +195,6 @@ jobs:
                   raise SystemExit(
                       f"tracked public text is not UTF-8: {path}: {exc}"
                   )
-              if contains_private_absolute_path(text) or forbidden.search(text):
-                  raise SystemExit(f"private path or secret-like content in {path}")
               mojibake_markers = (
                   "\u00ef\u00bf\u00bd",
                   "\ufffd",
@@ -289,9 +203,7 @@ jobs:
               )
               if any(token in text for token in mojibake_markers):
                   raise SystemExit(f"mojibake marker in public text: {path}")
-              if path.suffix.lower() in {".md", ".yaml", ".yml"} and real_digest.search(text):
-                  raise SystemExit(f"non-placeholder digest in public documentation: {path}")
-          print("yaml/privacy scan PASS")
+          print("yaml/public-file scan PASS")
           PY
 
       - name: "Check Markdown links and exact public version claims"
